@@ -1,0 +1,12 @@
+/cli/ja
+/.ja/
+bench/gradle-app/build/
+bench/gradle-app/.gradle/
+bench/gradle-gson-app/build/
+bench/gradle-gson-app/.gradle/
+*.class
+*.jar
+!/cli/worker/ja-worker.jar
+.DS_Store
+.idea/
+*.iml

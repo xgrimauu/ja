@@ -1,0 +1,7 @@
+org = "com.xavi"
+name = "gson-app"
+java = 21
+main = "Main"
+
+[maven]
+"com.google.code.gson:gson" = "2.11.0"

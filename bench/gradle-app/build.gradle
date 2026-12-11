@@ -1,0 +1,18 @@
+plugins {
+    id 'application'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
+}
+
+application {
+    mainClass = 'com.xavi.microserver.Main'
+}
+
+tasks.named('jar') {
+    manifest {
+        attributes 'Main-Class': 'com.xavi.microserver.Main'
+    }
+}

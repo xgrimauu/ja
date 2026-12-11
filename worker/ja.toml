@@ -1,0 +1,4 @@
+org = "com.xavi"
+name = "ja-worker"
+java = 17
+main = "worker.JaWorker"

@@ -1,0 +1,13 @@
+version = 2
+manifest_hash = "f9e23c7f7d5e39132621d71b78f3386a"
+
+[[maven]]
+coord = "com.google.code.gson:gson:2.11.0"
+url = "https://repo1.maven.org/maven2/com/google/code/gson/gson/2.11.0/gson-2.11.0.jar"
+sha256 = "57928d6e5a6edeb2abd3770a8f95ba44dce45f3b23b7a9dc2b309c581552a78b"
+uses_reflection = true
+
+[[maven]]
+coord = "com.google.errorprone:error_prone_annotations:2.27.0"
+url = "https://repo1.maven.org/maven2/com/google/errorprone/error_prone_annotations/2.27.0/error_prone_annotations-2.27.0.jar"
+sha256 = "24c923372c58e35d0b9f16a028929bb9aedc77521867c274f2bd0735df5ba1f5"
