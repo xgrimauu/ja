@@ -10,7 +10,7 @@ import java.time.Duration;
 
 final class HttpBench {
 
-    static final String EXPECTED_BODY = "{\"author\":\"Xavi Grimau\"}";
+    static final String EXPECTED_BODY = "{\"author\":\"John Doe\"}";
 
     private static final Duration TIMEOUT = Duration.ofSeconds(5);
     private static final HttpClient CLIENT = HttpClient.newBuilder()

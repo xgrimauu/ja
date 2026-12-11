@@ -198,7 +198,7 @@ public final class Bench {
             }
 
             System.out.println("=== Suite 2: Java with Maven Central Gson (gson-app vs gradle-gson-app) ===");
-            System.out.println("=== VERIFIED: {\"author\":\"Xavi Grimau\"} on ja run, java -jar fat JAR and gradle run ===\n");
+            System.out.println("=== VERIFIED: {\"author\":\"John Doe\"} on ja run, java -jar fat JAR and gradle run ===\n");
             System.out.println("1. Cold build (no daemon, empty build cache):");
             row("ja build (fat JAR)", jaCold);
             row("gradle jar", gradleCold, jaCold);
@@ -284,7 +284,7 @@ public final class Bench {
             HttpBench.Latency gradleLatency = latency(gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
 
             System.out.println("=== Suite 3: Multi-file 18-file HTTP server (ja-app vs gradle-app) ===");
-            System.out.println("=== VERIFIED: GET /get returned HTTP 200 {\"author\":\"Xavi Grimau\"} on both ja and Gradle ===\n");
+            System.out.println("=== VERIFIED: GET /get returned HTTP 200 {\"author\":\"John Doe\"} on both ja and Gradle ===\n");
             System.out.println("1. Cold build (no daemon, empty build cache):");
             row("ja build (fat JAR)", jaCold);
             row("gradle jar", gradleCold, jaCold);
@@ -453,7 +453,7 @@ public final class Bench {
                     private static final int REV = %d;
 
                     public static void main(String[] args) {
-                        System.out.println(new Gson().toJson(Map.of("author", "Xavi Grimau")));
+                        System.out.println(new Gson().toJson(Map.of("author", "John Doe")));
                     }
                 }
                 """.formatted(rev);
@@ -468,7 +468,7 @@ public final class Bench {
                 public final class AuthorService {
 
                     private static final int REV = %d;
-                    private static final AuthorProfile AUTHOR = new AuthorProfile("Xavi Grimau");
+                    private static final AuthorProfile AUTHOR = new AuthorProfile("John Doe");
 
                     public AuthorProfile currentAuthor() {
                         return REV >= 0 ? AUTHOR : AUTHOR;

@@ -175,13 +175,13 @@ public final class Json {
 	writeJavaFile(t, appDir, "src/main/Main.java", `import com.xavi.jajson.Json;
 public class Main {
     public static void main(String[] args) {
-        System.out.println(Json.obj("author", "Xavi Grimau"));
+        System.out.println(Json.obj("author", "John Doe"));
     }
 }
 `)
 
 	code, out, errOut := execCLI(t, cacheDir, "", "run", "--timing")
-	if code != 0 || strings.TrimSpace(out) != `{"author":"Xavi Grimau"}` {
+	if code != 0 || strings.TrimSpace(out) != `{"author":"John Doe"}` {
 		t.Fatalf("run with local dep failed: code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -194,7 +194,7 @@ public final class Json {
 }
 `)
 	code, out, errOut = execCLI(t, cacheDir, "", "run")
-	if code != 0 || strings.TrimSpace(out) != `{"author": "Xavi Grimau"}` {
+	if code != 0 || strings.TrimSpace(out) != `{"author": "John Doe"}` {
 		t.Fatalf("expected updated library output, code=%d out=%q err=%q", code, out, errOut)
 	}
 
@@ -214,7 +214,7 @@ public final class Json {
 	}
 	jdk, _ := detectJDK(cacheDir)
 	jarOut, err := exec.Command(jdk.Java, "-jar", movedJar).CombinedOutput()
-	if err != nil || strings.TrimSpace(string(jarOut)) != `{"author": "Xavi Grimau"}` {
+	if err != nil || strings.TrimSpace(string(jarOut)) != `{"author": "John Doe"}` {
 		t.Fatalf("standalone fat jar failed: err=%v out=%q", err, jarOut)
 	}
 
