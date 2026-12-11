@@ -155,7 +155,7 @@ func (r *mavenResolver) resolveAll(roots []mavenCoord) ([]LockedJar, error) {
 	}
 
 	selected := make(map[string]mavenCoord)
-	visited := make(map[string]bool)
+	visitedExcl := make(map[string]map[string]bool)
 	pomOnly := make(map[string]bool)
 	var queue []queueItem
 
@@ -172,10 +172,26 @@ func (r *mavenResolver) resolveAll(roots []mavenCoord) ([]LockedJar, error) {
 
 		cur := selected[item.coord.GA()]
 		key := cur.String()
-		if visited[key] {
-			continue
+		if prevExcl, seen := visitedExcl[key]; seen {
+			// Skip if every previously-excluded pattern is still excluded on this path.
+			if isExclusionSuperset(item.exclusions, prevExcl) {
+				continue
+			}
+			// Narrow tracked exclusions to the intersection so we only re-expand when new paths open up.
+			narrowed := make(map[string]bool, len(prevExcl))
+			for k := range prevExcl {
+				if item.exclusions[k] {
+					narrowed[k] = true
+				}
+			}
+			visitedExcl[key] = narrowed
+		} else {
+			copied := make(map[string]bool, len(item.exclusions))
+			for k := range item.exclusions {
+				copied[k] = true
+			}
+			visitedExcl[key] = copied
 		}
-		visited[key] = true
 
 		pom, err := r.loadPOM(cur)
 		if err != nil {
@@ -729,6 +745,15 @@ func isExcluded(exclusions map[string]bool, group, artifact string) bool {
 	return exclusions[group+":"+artifact] || exclusions[group+":*"] || exclusions["*:"+artifact] || exclusions["*:*"]
 }
 
+func isExclusionSuperset(candidate, prev map[string]bool) bool {
+	for k := range prev {
+		if !candidate[k] {
+			return false
+		}
+	}
+	return true
+}
+
 func cleanMavenVersion(v string) string {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -767,23 +792,44 @@ func compareVersions(a, b string) int {
 		if i < len(bp) {
 			bt = bp[i]
 		}
-		an, aErr := strconv.Atoi(at)
-		bn, bErr := strconv.Atoi(bt)
+		an, aNum := parseVersionInt(at)
+		bn, bNum := parseVersionInt(bt)
 		switch {
-		case aErr == nil && bErr == nil:
+		case aNum && bNum:
 			if an != bn {
 				if an < bn {
 					return -1
 				}
 				return 1
 			}
-		case aErr == nil:
+		case aNum && bt == "":
+			if an != 0 {
+				return 1
+			}
+		case bNum && at == "":
+			if bn != 0 {
+				return -1
+			}
+		case aNum:
 			return 1
-		case bErr == nil:
+		case bNum:
 			return -1
 		default:
-			if at != bt {
-				if at < bt {
+			ar, aKnown := qualifierRank(at)
+			br, bKnown := qualifierRank(bt)
+			if aKnown && bKnown {
+				if ar != br {
+					if ar < br {
+						return -1
+					}
+					return 1
+				}
+				continue
+			}
+			al := strings.ToLower(at)
+			bl := strings.ToLower(bt)
+			if al != bl {
+				if al < bl {
 					return -1
 				}
 				return 1
@@ -793,8 +839,61 @@ func compareVersions(a, b string) int {
 	return 0
 }
 
+func parseVersionInt(tok string) (int, bool) {
+	if tok == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(tok)
+	return n, err == nil
+}
+
+func qualifierRank(tok string) (int, bool) {
+	switch strings.ToLower(tok) {
+	case "alpha", "a":
+		return -5, true
+	case "beta", "b":
+		return -4, true
+	case "milestone", "m":
+		return -3, true
+	case "rc", "cr":
+		return -2, true
+	case "snapshot", "preview", "dev":
+		return -1, true
+	case "", "ga", "final", "release":
+		return 0, true
+	case "sp":
+		return 1, true
+	default:
+		return 0, false
+	}
+}
+
 func splitVersionTokens(v string) []string {
-	return strings.FieldsFunc(v, func(r rune) bool {
-		return r == '.' || r == '-' || r == '_'
-	})
+	var out []string
+	var cur strings.Builder
+	kind := 0 // 1 = digit, 2 = letter/other
+	flush := func() {
+		if cur.Len() > 0 {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+		kind = 0
+	}
+	for _, r := range v {
+		if r == '.' || r == '-' || r == '_' || r == '+' {
+			flush()
+			continue
+		}
+		next := 2
+		if r >= '0' && r <= '9' {
+			next = 1
+		}
+		if kind != 0 && kind != next {
+			flush()
+		}
+		kind = next
+		cur.WriteRune(r)
+	}
+	flush()
+	return out
 }

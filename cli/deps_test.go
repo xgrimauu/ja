@@ -1200,3 +1200,83 @@ public class Main {
 		t.Fatalf("expected 3 total JAR requests after locked re-fetch, got %d", got)
 	}
 }
+
+func TestCompareVersionsPreReleaseAndQualifiers(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"4.0.0", "4.0.0-M3", 1},
+		{"4.0.0-M3", "4.0.0", -1},
+		{"4.0.0-M3", "4.0.0-M10", -1},
+		{"4.0.0-M3", "4.0.0-RC1", -1},
+		{"4.0.0-RC1", "4.0.0", -1},
+		{"4.0.0-SNAPSHOT", "4.0.0", -1},
+		{"1.0.0-alpha1", "1.0.0-beta1", -1},
+		{"1.0.0.Final", "1.0.0", 0},
+		{"1.2", "1.2.0", 0},
+		{"1.2", "1.2.1", -1},
+		{"v0.1.0", "v0.2.0", -1},
+	}
+	for _, tc := range cases {
+		if got := compareVersions(tc.a, tc.b); got != tc.want {
+			t.Errorf("compareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+func TestMavenExclusionsDoNotBlockUnexcludedPath(t *testing.T) {
+	cacheDir := t.TempDir()
+	jdk, err := detectJDK(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	emptyJar := buildTestJar(t, jdk, map[string]string{"com/ex/Stub.java": "package com.ex; public class Stub {}"}, nil)
+	files := map[string][]byte{
+		// Root A depends on shared:2.0.0 but excludes leaf.
+		"/com/ex/root-a/1.0.0/root-a-1.0.0.pom": []byte(`<project><groupId>com.ex</groupId><artifactId>root-a</artifactId><version>1.0.0</version><dependencies><dependency><groupId>com.ex</groupId><artifactId>shared</artifactId><version>2.0.0</version><exclusions><exclusion><groupId>com.ex</groupId><artifactId>leaf</artifactId></exclusion></exclusions></dependency></dependencies></project>`),
+		"/com/ex/root-a/1.0.0/root-a-1.0.0.jar": emptyJar,
+		// Root B depends on shared:2.0.0 WITHOUT excluding leaf.
+		"/com/ex/root-b/1.0.0/root-b-1.0.0.pom": []byte(`<project><groupId>com.ex</groupId><artifactId>root-b</artifactId><version>1.0.0</version><dependencies><dependency><groupId>com.ex</groupId><artifactId>shared</artifactId><version>2.0.0</version></dependency></dependencies></project>`),
+		"/com/ex/root-b/1.0.0/root-b-1.0.0.jar": emptyJar,
+		// shared:2.0.0 depends on leaf:2.0.0.
+		"/com/ex/shared/2.0.0/shared-2.0.0.pom": []byte(`<project><groupId>com.ex</groupId><artifactId>shared</artifactId><version>2.0.0</version><dependencies><dependency><groupId>com.ex</groupId><artifactId>leaf</artifactId><version>2.0.0</version></dependency></dependencies></project>`),
+		"/com/ex/shared/2.0.0/shared-2.0.0.jar": emptyJar,
+		// leaf:1.0.0 and leaf:2.0.0.
+		"/com/ex/leaf/1.0.0/leaf-1.0.0.pom": []byte(`<project><groupId>com.ex</groupId><artifactId>leaf</artifactId><version>1.0.0</version></project>`),
+		"/com/ex/leaf/1.0.0/leaf-1.0.0.jar": emptyJar,
+		"/com/ex/leaf/2.0.0/leaf-2.0.0.pom": []byte(`<project><groupId>com.ex</groupId><artifactId>leaf</artifactId><version>2.0.0</version></project>`),
+		"/com/ex/leaf/2.0.0/leaf-2.0.0.jar": emptyJar,
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, ok := files[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	defer srv.Close()
+	t.Setenv("JA_MAVEN_REPO", srv.URL)
+
+	resolver := newMavenResolver(cacheDir)
+	locked, err := resolver.resolveAll([]mavenCoord{
+		{Group: "com.ex", Artifact: "root-a", Version: "1.0.0"},
+		{Group: "com.ex", Artifact: "leaf", Version: "1.0.0"},
+		{Group: "com.ex", Artifact: "root-b", Version: "1.0.0"},
+	})
+	if err != nil {
+		t.Fatalf("resolveAll: %v", err)
+	}
+	gotLeaf := ""
+	for _, j := range locked {
+		if strings.HasPrefix(j.Coord, "com.ex:leaf:") {
+			gotLeaf = j.Coord
+		}
+	}
+	if gotLeaf != "com.ex:leaf:2.0.0" {
+		t.Fatalf("expected unexcluded root-b path to upgrade leaf to 2.0.0, got %q", gotLeaf)
+	}
+}
