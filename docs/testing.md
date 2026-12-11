@@ -150,6 +150,18 @@ In `--json` mode, `ja` redirects `System.out` from test code to `System.err` so 
 | `--no-cache` | Bypass the build cache for this run |
 | `--no-daemon` | Run `javac` directly instead of the persistent worker |
 
+## Local test benchmarks
+
+Measured locally on an Apple Silicon MacBook Pro with Temurin JDK 25.0.2 and a warm Gradle 9.7.1 daemon with `--configuration-cache`, comparing 4 unit tests plus 4 hexagonal architecture rules across JUnit 5 with ArchUnit 1.5.1 and `ja test` with [ja-arch](https://github.com/xgrimauu/ja-arch). See [docs/benchmarks.md](benchmarks.md) for the full benchmark breakdown.
+
+| Metric | Gradle, JUnit 5, and ArchUnit 1.5.1 | ja and ja-arch | Ratio |
+| --- | --- | --- | --- |
+| Run 4 unit tests with main cached | 571.6 ms | 39.9 ms | 14.3x faster |
+| Run all 8 tests with main cached | 1,087.8 ms | 63.5 ms | 17.1x faster |
+| Edit ArchitectureTest and run all 8 tests | 1,405.8 ms | 130.3 ms | 10.8x faster |
+| ArchitectureTest inside the JVM | 375.0 ms | 26.6 ms | 14.1x faster |
+| Architecture library size | 4.46 MiB across 5 JARs | 9.8 KiB in 1 source file | 467x smaller |
+
 ## Planned JUnit 5 support
 
 Stage 1 covers zero-dependency `void test*()` methods and `[test.dependencies]`. Stage 2 will add optional JUnit 5 support through `[test.maven]` in `ja.toml` and `[[test_maven]]` in `ja.lock`. Test Maven artifacts will stay isolated from production builds, and `ja` will scan only the compiled `src/test` directory in Go for JUnit annotations so JUnit skips classpath scanning at startup.

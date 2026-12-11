@@ -137,7 +137,11 @@ Every remote dependency is pinned by commit or URL and SHA-256 in `ja.lock`. `ja
 
 ## Benchmarks
 
-Measured on Apple Silicon with Temurin JDK 21 and Gradle 9.7.1 using the projects included in this repository. Run `make bench` to reproduce these numbers on your own machine.
+All benchmark numbers below are local measurements on an Apple Silicon MacBook Pro against a warm Gradle 9.7.1 daemon with `--configuration-cache` enabled.
+
+### Repository benchmarks
+
+Measured on Temurin JDK 21 using the projects in `bench/`. Run `make bench` to reproduce these locally.
 
 | Workload | Baseline | ja |
 | --- | --- | --- |
@@ -149,7 +153,22 @@ Measured on Apple Silicon with Temurin JDK 21 and Gradle 9.7.1 using the project
 | Edit, compile, boot, and first HTTP 200 | 2,490 to 2,737 ms in Gradle | 166 to 220 ms |
 | Daemon resident memory | 158 to 415 MiB in Gradle | 35 to 104 MiB |
 
-Gradle runs use the warm Gradle daemon with `--configuration-cache` enabled. Steady-state HTTP latency is identical across both tools because both emit standard `.class` bytecode on the same OpenJDK runtime.
+Steady-state HTTP latency on the 18-file server is identical across both tools because both emit standard `.class` bytecode on the same OpenJDK runtime.
+
+### Local service benchmarks
+
+Measured locally on Temurin JDK 25.0.2 against a private MongoDB HTTP service not included in this repository, comparing Spring Boot 4.0.5 with Gradle, JUnit 5, and ArchUnit 1.5.1 against plain Java 25 with `ja`, `mongodb-driver-sync`, and [ja-arch](https://github.com/xgrimauu/ja-arch). Full methodology and numbers are in [docs/benchmarks.md](docs/benchmarks.md).
+
+| Metric | Gradle and Spring Boot | ja and plain Java 25 | Ratio |
+| --- | --- | --- | --- |
+| Cached no-change build | 281.2 ms | 6.9 ms | 40.6x faster |
+| Edit 1 file and build fat JAR | 503.4 ms | 177.0 ms | 2.8x faster |
+| Fat JAR size | 25.98 MiB | 2.54 MiB | 10.2x smaller |
+| Cold JAR startup to first HTTP 200 | 1,047.2 ms | 149.8 ms | 7.0x faster |
+| Run 4 unit tests with main cached | 571.6 ms | 39.9 ms | 14.3x faster |
+| Run 8 tests with ArchUnit vs ja-arch | 1,087.8 ms | 63.5 ms | 17.1x faster |
+| Architecture check inside the JVM | 375.0 ms | 26.6 ms | 14.1x faster |
+| Daemon resident memory | 613.8 MiB | 232.0 MiB | 2.6x smaller |
 
 ## Commands
 
@@ -216,6 +235,7 @@ The plan is to grow a small set of explicit, reflection-free Java libraries dist
 ## Documentation
 
 - [docs/testing.md](docs/testing.md) explains how `ja test` discovers, compiles, caches, filters, and runs tests.
+- [docs/benchmarks.md](docs/benchmarks.md) lists all local benchmark numbers and methodology for both `bench/` and the local JDK 25 service comparison.
 
 ## Requirements and environment
 
