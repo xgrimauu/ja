@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -1096,7 +1097,7 @@ func cmdClean(args []string, stdout, stderr io.Writer) int {
 	if jdk, err := detectJDK(cacheDir); err == nil {
 		_, _ = stopDaemon(jdk, cacheDir)
 	}
-	subs := []string{"builds", "worker", "tmp"}
+	subs := []string{"builds", "incremental", "worker", "tmp"}
 	if cleanAll {
 		subs = append(subs, "deps")
 	}
@@ -1694,7 +1695,12 @@ func copyClassesDir(srcDir, dstDir string) error {
 	if err := os.MkdirAll(dstDir, 0o755); err != nil {
 		return err
 	}
-	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+	type copyJob struct {
+		src string
+		dst string
+	}
+	var jobs []copyJob
+	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -1709,15 +1715,52 @@ func copyClassesDir(srcDir, dstDir string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
-		return os.WriteFile(target, data, 0o644)
+		jobs = append(jobs, copyJob{src: path, dst: target})
+		return nil
 	})
+	if err != nil || len(jobs) == 0 {
+		return err
+	}
+
+	workers := 8
+	if len(jobs) < workers {
+		workers = len(jobs)
+	}
+	ch := make(chan copyJob, len(jobs))
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range ch {
+				errMu.Lock()
+				failed := firstErr != nil
+				errMu.Unlock()
+				if failed {
+					return
+				}
+				if err := copySingleFile(j.src, j.dst); err != nil {
+					errMu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					errMu.Unlock()
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return firstErr
 }
 
 func printCompileError(stderr io.Writer, subcmd string, err error) {
@@ -1735,6 +1778,9 @@ func compileModeLabel(res CompileResult) string {
 		mode = "cached"
 	} else if res.UsedWorker {
 		mode = "worker"
+	}
+	if res.Incremental && res.FileCount > 1 {
+		return fmt.Sprintf("%s-inc, %d/%d files", mode, res.CompiledFiles, res.FileCount)
 	}
 	if res.FileCount > 1 {
 		return fmt.Sprintf("%s, %d files", mode, res.FileCount)

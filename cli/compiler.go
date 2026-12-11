@@ -28,14 +28,16 @@ type BuildInputs struct {
 }
 
 type CompileResult struct {
-	BuildKey    string
-	ClassesDir  string
-	MainClasses []MainCandidate
-	FileCount   int
-	CacheHit    bool
-	UsedWorker  bool
-	Diagnostics string
-	Duration    time.Duration
+	BuildKey      string
+	ClassesDir    string
+	MainClasses   []MainCandidate
+	FileCount     int
+	CompiledFiles int
+	Incremental   bool
+	CacheHit      bool
+	UsedWorker    bool
+	Diagnostics   string
+	Duration      time.Duration
 }
 
 type CompileError struct {
@@ -260,6 +262,13 @@ func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceF
 		}
 	}
 
+	scopeKey := computeIncrementalScopeKey(jdk, label, sources, effectiveOpts, allTokens)
+	if incRes, handled, err := tryIncrementalCompile(jdk, cacheDir, scopeKey, key, entryDir, label, sources, effectiveOpts, inputs, inspectMain, start); err != nil {
+		return CompileResult{}, err
+	} else if handled {
+		return incRes, nil
+	}
+
 	tmpRoot := filepath.Join(cacheDir, "tmp")
 	if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
 		return CompileResult{}, err
@@ -366,15 +375,23 @@ func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceF
 		return CompileResult{}, err
 	}
 
+	classesDir := filepath.Join(entryDir, "classes")
+	if !effectiveOpts.NoCache && scopeKey != "" && len(sources) >= 2 {
+		if st, err := buildFullIncState(key, classesDir, sources); err == nil {
+			_ = saveIncState(cacheDir, scopeKey, st)
+		}
+	}
+
 	return CompileResult{
-		BuildKey:    key,
-		ClassesDir:  filepath.Join(entryDir, "classes"),
-		MainClasses: mainClasses,
-		FileCount:   len(sources),
-		CacheHit:    false,
-		UsedWorker:  usedWorker,
-		Diagnostics: diag,
-		Duration:    time.Since(start),
+		BuildKey:      key,
+		ClassesDir:    classesDir,
+		MainClasses:   mainClasses,
+		FileCount:     len(sources),
+		CompiledFiles: len(sources),
+		CacheHit:      false,
+		UsedWorker:    usedWorker,
+		Diagnostics:   diag,
+		Duration:      time.Since(start),
 	}, nil
 }
 
