@@ -6,6 +6,47 @@ Modern OpenJDK starts in tens of milliseconds, compiles hot code fast, and ships
 
 `ja` is a different way to work with Java. You get the edit, compile, test, and run loop of Go or C while writing standard Java on OpenJDK.
 
+## What to expect
+
+`ja` is an early, working toolchain built in the open. It already compiles, tests, lints, and packages real multi-file Java services with Maven Central dependencies, JSR-269 annotation processors like MapStruct, and resource directories.
+
+Day to day, working in a `ja` project looks like this:
+
+- You open a flat project with `ja.toml`, `src/main`, and `src/test`.
+- You run `ja run`, `ja test`, or `ja lint` and get an answer in tens of milliseconds on warm builds.
+- You ship one deterministic executable fat JAR from `ja build` with no wrapper scripts or assembly plugins.
+- Every remote dependency is pinned by SHA-256 in `ja.lock`, and `ja deps` shows you which dependencies touch `java.lang.reflect`.
+- Command output is short, readable, and available as `--json` for scripts and coding agents.
+
+## What `ja` is not
+
+`ja` is not a drop-in replacement for Gradle or Maven.
+
+It does not read `build.gradle` or `pom.xml` project files, it does not implement Gradle's `org.gradle.api.Plugin` API, and it is not a general-purpose programmable task runner. Trying to stay compatible with Gradle plugins would bring back Groovy, Kotlin DSL compilation, mutable task graphs, and gigabyte build daemons.
+
+`ja` follows the `go` and `cargo` model instead. Fixed directory conventions and one static `ja.toml` manifest replace scripted builds.
+
+## Priorities and limitations
+
+### Priorities
+
+1. Sub-second edit, compile, test, and lint loops on OpenJDK.
+2. Flat, readable project layouts without `src/main/java/com/company/team/` folder nesting.
+3. Explicit code over hidden runtime reflection, classpath scanning, and bytecode proxies.
+4. Deterministic builds with SHA-256 caching, hash-pinned lockfiles, and clean source trees.
+5. Small resource footprint, with the persistent Java compiler worker capped at 128 megabytes of heap.
+6. Machine-readable output through `--json` and `--timing` flags.
+
+### Current limitations
+
+- Single-module projects only right now. Multi-module workspaces are not implemented yet.
+- No Gradle or Maven plugin compatibility, by design.
+- `org.projectlombok:lombok` is rejected explicitly. Standard JSR-269 processors like MapStruct are supported in `[processors]`.
+- Testing currently runs zero-dependency `void test*()` methods. JUnit 5 support is planned next. See [docs/testing.md](docs/testing.md) for how testing works today.
+- No IntelliJ or Eclipse import plugin yet for syncing `ja.toml` automatically.
+- No remote build cache or Maven publishing command yet.
+- Developed and benchmarked on macOS and Linux. Windows is untested.
+
 ## Quick start
 
 Install `ja` from source with Go and JDK 17 or newer on your machine:
@@ -30,7 +71,7 @@ You can also run a single `.java` file with no manifest at all:
 ja run cli/examples/Hello.java world
 ```
 
-## How a project looks
+## Project layout and `ja.toml`
 
 Packages start directly under `src/main` and `src/test`. Your organization lives once in `ja.toml` instead of repeating `src/main/java/com/company/project/` across every folder.
 
@@ -51,47 +92,47 @@ my-app/
         application.yml
 ```
 
-One static manifest replaces build scripts and plugin graphs:
+Here is a full example of `ja.toml` using local packages, Git test packages, Maven Central dependencies, annotation processors, and lint rules:
 
 ```toml
+# Project metadata and target Java release
 org = "com.example"
-name = "my-app"
-java = 21
+name = "orders-api"
+java = 25
 main = "Main"
 
+# Source dependencies: local directories or pinned Git repositories
 [dependencies]
 ja-json = "../ja-json"
 
+# Test-only source dependencies: excluded from ja run, ja lint, and fat JARs
 [test.dependencies]
 ja-arch = "github.com/xgrimauu/ja-arch@v0.1.0"
 
+# Existing Maven Central JARs with transitive POM resolution
 [maven]
-"com.google.code.gson:gson" = "2.11.0"
+"org.mongodb:mongodb-driver-sync" = "5.6.4"
+"org.mapstruct:mapstruct" = "1.6.3"
 
+# Compile-time JSR-269 annotation processors: excluded from runtime classpaths
 [processors]
 "org.mapstruct:mapstruct-processor" = "1.6.3"
 
+# Lint levels: "off", "warn", or "error"
 [lint]
 wildcard-import = "off"
 unused-import = "error"
 rawtypes = "warn"
 ```
 
-### Dependencies without magic
-
-`ja` supports two kinds of libraries side by side:
-
-1. Source packages in `[dependencies]` and `[test.dependencies]` can point to local folders or pinned Git tags like [ja-arch](https://github.com/xgrimauu/ja-arch). Test dependencies never enter `ja run`, `ja lint`, or production JARs.
-2. Existing Maven Central libraries live in `[maven]`, with transitive POM resolution and parallel downloads so you do not have to rewrite the world on day one.
-
-Every remote dependency is pinned by SHA-256 in `ja.lock`. `ja` also scans dependency bytecode for `java.lang.reflect` and prints the result in `ja deps` so hidden reflection becomes visible. Standard JSR-269 annotation processors like MapStruct run from `[processors]` and stay out of runtime classpaths, while Lombok is rejected explicitly.
+Every remote dependency is pinned by commit or URL and SHA-256 in `ja.lock`. `ja` scans dependency bytecode for `java.lang.reflect` and reports it in `ja deps` so hidden reflection stays visible.
 
 ## How it stays fast
 
 - Native startup and hashing happen in Go. Cache keys hash sources, compiler flags, dependencies, and the JDK `release` file with SHA-256. It never spawns `javac -version`.
 - Compilation and linting run inside a small persistent Java worker over a Unix domain socket, capped at 128 megabytes of heap with automatic idle shutdown. You never pay cold `javac` startup on every edit.
-- Testing needs zero frameworks. `ja test` scans compiled `src/test` bytecode in Go for `void test*()` methods, writes a reflection-free test runner, caches that runner across test edits, and runs tests in a fresh `java -ea` process.
-- Linting combines `javac -Xlint` warnings with Java abstract syntax tree rules written against `jdk.compiler` inside the same warm worker.
+- `ja test` scans compiled `src/test` bytecode in Go for `void test*()` methods, generates and caches a reflection-free test runner, and runs tests in a fresh `java -ea` process. See [docs/testing.md](docs/testing.md).
+- `ja lint` combines `javac -Xlint` warnings with Java abstract syntax tree rules written against `jdk.compiler` inside the same warm worker.
 - `ja build` outputs one deterministic, self-contained executable fat JAR by default.
 
 ## Benchmarks
@@ -160,12 +201,21 @@ ja clean --all
 ja version
 ```
 
-## Ecosystem and roadmap
+## Plans for the ecosystem
 
-`ja` is the start of a smaller, reflection-free Java ecosystem built from first principles:
+The build tool is only half the story. Modern Java already has virtual threads, `HttpServer`, `HttpClient`, records, and `java.lang.classfile` in the JDK. Most everyday backend work does not need megabytes of reflection frameworks on top of it.
 
-- [ja-arch](https://github.com/xgrimauu/ja-arch) enforces hexagonal and package architecture rules in 10 kilobytes of Java 25 source using `java.lang.classfile` with zero external JARs.
-- Next on `ja` are JUnit 5 test support via `[test.maven]`, public signature hashing to skip downstream recompiles when only method bodies change, and small Git source libraries for HTTP, JSON, and SQL.
+The plan is to grow a small set of explicit, reflection-free Java libraries distributed as pinned Git source packages alongside `ja`:
+
+1. [ja-arch](https://github.com/xgrimauu/ja-arch) is already published. It enforces hexagonal and package architecture rules in 10 kilobytes of Java 25 source using `java.lang.classfile` with zero external JARs.
+2. Testing Stage 2 adds optional JUnit 5 support via `[test.maven]` and Go-side annotation scanning so existing suites can move over without JUnit classpath scanning.
+3. Incremental public-signature hashing in `ja` skips recompiling downstream modules when only method bodies change.
+4. Small focused packages for HTTP routing, JSON serialization without reflection, explicit SQL, and structured logging will follow the same zero-magic rule as `ja-arch`.
+5. Optional GraalVM Native Image builds via `ja build --native` become straightforward once projects and libraries stay free of runtime reflection.
+
+## Documentation
+
+- [docs/testing.md](docs/testing.md) explains how `ja test` discovers, compiles, caches, filters, and runs tests.
 
 ## Requirements and environment
 
