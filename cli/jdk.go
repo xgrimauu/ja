@@ -54,8 +54,8 @@ func detectJDK(cacheDir string) (JDK, error) {
 			return JDK{}, err
 		}
 		major = parseMajorVersion(version)
-		h := sha256.Sum256([]byte(javacPath + "\n" + version))
-		fingerprint = hex.EncodeToString(h[:])
+		digest := sha256.Sum256([]byte(javacPath + "\n" + version))
+		fingerprint = hex.EncodeToString(digest[:])
 	}
 
 	return JDK{
@@ -74,25 +74,25 @@ func locateJDKBinaries() (javaPath, javacPath, home string, err error) {
 		if candidate == "" {
 			continue
 		}
-		j := filepath.Join(candidate, "bin", "java")
-		jc := filepath.Join(candidate, "bin", "javac")
-		if isExecutableFile(j) && isExecutableFile(jc) {
-			return j, jc, candidate, nil
+		javaBin := filepath.Join(candidate, "bin", "java")
+		javacBin := filepath.Join(candidate, "bin", "javac")
+		if isExecutableFile(javaBin) && isExecutableFile(javacBin) {
+			return javaBin, javacBin, candidate, nil
 		}
 		if envVar == "JA_JAVA_HOME" {
 			return "", "", "", fmt.Errorf("JA_JAVA_HOME=%q does not contain bin/java and bin/javac", candidate)
 		}
 	}
 
-	jc, err := exec.LookPath("javac")
+	javacBin, err := exec.LookPath("javac")
 	if err != nil {
 		return "", "", "", errors.New("javac not found in PATH or JAVA_HOME")
 	}
-	j, err := exec.LookPath("java")
+	javaBin, err := exec.LookPath("java")
 	if err != nil {
 		return "", "", "", errors.New("java not found in PATH or JAVA_HOME")
 	}
-	return j, jc, "", nil
+	return javaBin, javacBin, "", nil
 }
 
 func isExecutableFile(path string) bool {
@@ -109,44 +109,44 @@ func readReleaseFile(home, javacPath string) (version string, major int, fingerp
 		return "", 0, ""
 	}
 
-	var javaVer, runtimeVer, fullVer string
+	var javaVersion, runtimeVersion, fullVersion string
 	for _, line := range strings.Split(string(data), "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
+		key, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if !found {
 			continue
 		}
-		v = strings.Trim(v, "\"")
-		switch k {
+		value = strings.Trim(value, "\"")
+		switch key {
 		case "JAVA_VERSION":
-			javaVer = v
+			javaVersion = value
 		case "JAVA_RUNTIME_VERSION":
-			runtimeVer = v
+			runtimeVersion = value
 		case "FULL_VERSION":
-			fullVer = v
+			fullVersion = value
 		}
 	}
 
-	version = runtimeVer
+	version = runtimeVersion
 	if version == "" {
-		version = fullVer
+		version = fullVersion
 	}
 	if version == "" {
-		version = javaVer
+		version = javaVersion
 	}
 	if version == "" {
 		return "", 0, ""
 	}
 
-	major = parseMajorVersion(javaVer)
+	major = parseMajorVersion(javaVersion)
 	if major == 0 {
 		major = parseMajorVersion(version)
 	}
 
-	h := sha256.New()
-	h.Write([]byte(javacPath))
-	h.Write([]byte{0})
-	h.Write(data)
-	return version, major, hex.EncodeToString(h.Sum(nil))
+	hasher := sha256.New()
+	hasher.Write([]byte(javacPath))
+	hasher.Write([]byte{0})
+	hasher.Write(data)
+	return version, major, hex.EncodeToString(hasher.Sum(nil))
 }
 
 func detectJavacVersionCached(cacheDir, javacPath string) (string, error) {
@@ -169,11 +169,11 @@ func detectJavacVersionCached(cacheDir, javacPath string) (string, error) {
 		}
 	}
 
-	out, err := exec.Command(javacPath, "-version").CombinedOutput()
+	output, err := exec.Command(javacPath, "-version").CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("run javac -version: %w: %s", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("run javac -version: %w: %s", err, strings.TrimSpace(string(output)))
 	}
-	version := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(out)), "javac "))
+	version := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(output)), "javac "))
 
 	if cacheDir != "" {
 		_ = os.MkdirAll(cacheDir, 0o755)
@@ -190,24 +190,24 @@ func detectJavacVersionCached(cacheDir, javacPath string) (string, error) {
 	return version, nil
 }
 
-func parseMajorVersion(v string) int {
-	v = strings.TrimSpace(v)
-	if v == "" {
+func parseMajorVersion(version string) int {
+	version = strings.TrimSpace(version)
+	if version == "" {
 		return 0
 	}
-	if strings.HasPrefix(v, "1.") {
-		v = strings.TrimPrefix(v, "1.")
+	if strings.HasPrefix(version, "1.") {
+		version = strings.TrimPrefix(version, "1.")
 	}
 	end := 0
-	for end < len(v) && v[end] >= '0' && v[end] <= '9' {
+	for end < len(version) && version[end] >= '0' && version[end] <= '9' {
 		end++
 	}
 	if end == 0 {
 		return 0
 	}
-	n, err := strconv.Atoi(v[:end])
+	major, err := strconv.Atoi(version[:end])
 	if err != nil {
 		return 0
 	}
-	return n
+	return major
 }

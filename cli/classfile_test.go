@@ -10,22 +10,22 @@ import (
 
 func compileFixture(t *testing.T, jdk JDK, fileName, source string, extraArgs ...string) string {
 	t.Helper()
-	dir := t.TempDir()
-	srcPath := filepath.Join(dir, fileName)
-	outDir := filepath.Join(dir, "classes")
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	tempDir := t.TempDir()
+	sourcePath := filepath.Join(tempDir, fileName)
+	outputDir := filepath.Join(tempDir, "classes")
+	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(srcPath, []byte(source), 0o644); err != nil {
+	if err := os.WriteFile(sourcePath, []byte(source), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := append([]string{"-d", outDir, "-encoding", "UTF-8"}, extraArgs...)
-	args = append(args, srcPath)
-	out, err := exec.Command(jdk.Javac, args...).CombinedOutput()
+	args := append([]string{"-d", outputDir, "-encoding", "UTF-8"}, extraArgs...)
+	args = append(args, sourcePath)
+	output, err := exec.Command(jdk.Javac, args...).CombinedOutput()
 	if err != nil {
-		t.Fatalf("javac failed: %v\n%s", err, out)
+		t.Fatalf("javac failed: %v\n%s", err, output)
 	}
-	return outDir
+	return outputDir
 }
 
 func TestFindMainClassesComplexBytecode(t *testing.T) {
@@ -36,7 +36,7 @@ func TestFindMainClassesComplexBytecode(t *testing.T) {
 
 	// Exercises packages, records, lambdas (invokedynamic), long/double constant pool
 	// 2-slot entries, helper classes, inner classes, and private main ignored.
-	src := `package com.example.demo;
+	source := `package com.example.demo;
 
 import java.util.List;
 
@@ -55,7 +55,7 @@ public class App {
     }
 }
 `
-	classesDir := compileFixture(t, jdk, "App.java", src)
+	classesDir := compileFixture(t, jdk, "App.java", source)
 	candidates, err := findMainClasses(classesDir)
 	if err != nil {
 		t.Fatalf("findMainClasses: %v", err)
@@ -77,13 +77,13 @@ func TestFindMainClassesNonPublicAndFilenameMismatch(t *testing.T) {
 		t.Fatalf("detectJDK: %v", err)
 	}
 
-	src := `class Runner {
+	source := `class Runner {
     public static void main(String[] args) {
         System.out.println("ok");
     }
 }
 `
-	classesDir := compileFixture(t, jdk, "script.java", src)
+	classesDir := compileFixture(t, jdk, "script.java", source)
 	candidates, err := findMainClasses(classesDir)
 	if err != nil {
 		t.Fatalf("findMainClasses: %v", err)
@@ -147,7 +147,7 @@ func TestFindTestMethodsDiscoveryRules(t *testing.T) {
 		t.Fatalf("detectJDK: %v", err)
 	}
 
-	src := `package demo.math;
+	source := `package demo.math;
 
 interface IgnoredInterface {
     default void testDefault() {}
@@ -177,19 +177,19 @@ class SampleTest {
     }
 }
 `
-	classesDir := compileFixture(t, jdk, "SampleTest.java", src)
+	classesDir := compileFixture(t, jdk, "SampleTest.java", source)
 	methods, err := findTestMethods(classesDir)
 	if err != nil {
 		t.Fatalf("findTestMethods: %v", err)
 	}
 
 	got := make([]string, len(methods))
-	for i, m := range methods {
+	for i, method := range methods {
 		kind := "instance"
-		if m.IsStatic {
+		if method.IsStatic {
 			kind = "static"
 		}
-		got[i] = m.ClassName + "#" + m.MethodName + ":" + kind
+		got[i] = method.ClassName + "#" + method.MethodName + ":" + kind
 	}
 
 	want := []string{

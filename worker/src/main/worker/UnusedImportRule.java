@@ -32,37 +32,37 @@ public final class UnusedImportRule implements LintRule {
     }
 
     @Override
-    public void check(CompilationUnitTree unit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> out) {
+    public void check(CompilationUnitTree compilationUnit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> diagnostics) {
         SourcePositions positions = trees.getSourcePositions();
-        LineMap lineMap = unit.getLineMap();
+        LineMap lineMap = compilationUnit.getLineMap();
 
-        Set<String> seen = new HashSet<>();
+        Set<String> seenImports = new HashSet<>();
         List<SingleImport> candidates = new ArrayList<>();
 
-        for (ImportTree imp : unit.getImports()) {
-            String qual = imp.getQualifiedIdentifier().toString();
-            if (qual.endsWith(".*")) {
+        for (ImportTree importTree : compilationUnit.getImports()) {
+            String qualifiedName = importTree.getQualifiedIdentifier().toString();
+            if (qualifiedName.endsWith(".*")) {
                 continue;
             }
-            long pos = positions.getStartPosition(unit, imp);
-            int line = pos >= 0 ? (int) lineMap.getLineNumber(pos) : 1;
-            int col = pos >= 0 ? (int) lineMap.getColumnNumber(pos) : 1;
+            long startPosition = positions.getStartPosition(compilationUnit, importTree);
+            int line = startPosition >= 0 ? (int) lineMap.getLineNumber(startPosition) : 1;
+            int column = startPosition >= 0 ? (int) lineMap.getColumnNumber(startPosition) : 1;
 
-            String key = (imp.isStatic() ? "static:" : "") + qual;
-            if (!seen.add(key)) {
-                out.add(new LintDiagnostic(
+            String importKey = (importTree.isStatic() ? "static:" : "") + qualifiedName;
+            if (!seenImports.add(importKey)) {
+                diagnostics.add(new LintDiagnostic(
                         filePath,
                         line,
-                        col,
+                        column,
                         "warning",
                         name(),
-                        "duplicate import: " + qual));
+                        "duplicate import: " + qualifiedName));
                 continue;
             }
-            int lastDot = qual.lastIndexOf('.');
-            String simple = lastDot >= 0 ? qual.substring(lastDot + 1) : qual;
-            if (!simple.isEmpty()) {
-                candidates.add(new SingleImport(qual, simple, line, col));
+            int lastDotIndex = qualifiedName.lastIndexOf('.');
+            String simpleName = lastDotIndex >= 0 ? qualifiedName.substring(lastDotIndex + 1) : qualifiedName;
+            if (!simpleName.isEmpty()) {
+                candidates.add(new SingleImport(qualifiedName, simpleName, line, column));
             }
         }
 
@@ -70,99 +70,99 @@ public final class UnusedImportRule implements LintRule {
             return;
         }
 
-        Set<String> usedNames = collectUsedNames(unit, docTrees);
-        for (SingleImport imp : candidates) {
-            if (!usedNames.contains(imp.simpleName)) {
-                out.add(new LintDiagnostic(
+        Set<String> usedNames = collectUsedNames(compilationUnit, docTrees);
+        for (SingleImport singleImport : candidates) {
+            if (!usedNames.contains(singleImport.simpleName)) {
+                diagnostics.add(new LintDiagnostic(
                         filePath,
-                        imp.line,
-                        imp.column,
+                        singleImport.line,
+                        singleImport.column,
                         "warning",
                         name(),
-                        "unused import: " + imp.qualified));
+                        "unused import: " + singleImport.qualified));
             }
         }
     }
 
-    private static Set<String> collectUsedNames(CompilationUnitTree unit, DocTrees docTrees) {
-        Set<String> used = new HashSet<>();
+    private static Set<String> collectUsedNames(CompilationUnitTree compilationUnit, DocTrees docTrees) {
+        Set<String> usedNames = new HashSet<>();
 
         DocTreeScanner<Void, Void> docScanner = new DocTreeScanner<>() {
             @Override
-            public Void visitReference(ReferenceTree node, Void p) {
-                addJavadocIdentifiers(node.getSignature(), used);
-                return super.visitReference(node, p);
+            public Void visitReference(ReferenceTree node, Void unused) {
+                addJavadocIdentifiers(node.getSignature(), usedNames);
+                return super.visitReference(node, unused);
             }
         };
 
         TreePathScanner<Void, Void> astScanner = new TreePathScanner<>() {
             @Override
-            public Void visitCompilationUnit(CompilationUnitTree node, Void p) {
+            public Void visitCompilationUnit(CompilationUnitTree node, Void unused) {
                 scanDoc(getCurrentPath());
-                scan(node.getPackageAnnotations(), p);
-                scan(node.getTypeDecls(), p);
+                scan(node.getPackageAnnotations(), unused);
+                scan(node.getTypeDecls(), unused);
                 return null;
             }
 
             @Override
-            public Void visitClass(ClassTree node, Void p) {
+            public Void visitClass(ClassTree node, Void unused) {
                 scanDoc(getCurrentPath());
-                return super.visitClass(node, p);
+                return super.visitClass(node, unused);
             }
 
             @Override
-            public Void visitMethod(MethodTree node, Void p) {
+            public Void visitMethod(MethodTree node, Void unused) {
                 scanDoc(getCurrentPath());
-                return super.visitMethod(node, p);
+                return super.visitMethod(node, unused);
             }
 
             @Override
-            public Void visitVariable(VariableTree node, Void p) {
+            public Void visitVariable(VariableTree node, Void unused) {
                 scanDoc(getCurrentPath());
-                return super.visitVariable(node, p);
+                return super.visitVariable(node, unused);
             }
 
             @Override
-            public Void visitIdentifier(IdentifierTree node, Void p) {
-                used.add(node.getName().toString());
-                return super.visitIdentifier(node, p);
+            public Void visitIdentifier(IdentifierTree node, Void unused) {
+                usedNames.add(node.getName().toString());
+                return super.visitIdentifier(node, unused);
             }
 
             @Override
-            public Void visitMemberSelect(MemberSelectTree node, Void p) {
+            public Void visitMemberSelect(MemberSelectTree node, Void unused) {
                 // Only the left-hand expression can reference an imported simple name.
-                return scan(node.getExpression(), p);
+                return scan(node.getExpression(), unused);
             }
 
             private void scanDoc(TreePath path) {
                 if (path == null || docTrees == null) {
                     return;
                 }
-                DocCommentTree doc = docTrees.getDocCommentTree(path);
-                if (doc != null) {
-                    docScanner.scan(doc, null);
+                DocCommentTree docComment = docTrees.getDocCommentTree(path);
+                if (docComment != null) {
+                    docScanner.scan(docComment, null);
                 }
             }
         };
 
-        astScanner.scan(new TreePath(unit), null);
-        return used;
+        astScanner.scan(new TreePath(compilationUnit), null);
+        return usedNames;
     }
 
-    private static void addJavadocIdentifiers(String sig, Set<String> used) {
-        if (sig == null || sig.isEmpty()) {
+    private static void addJavadocIdentifiers(String signature, Set<String> usedNames) {
+        if (signature == null || signature.isEmpty()) {
             return;
         }
-        int start = -1;
-        for (int i = 0; i <= sig.length(); i++) {
-            boolean isIdent = i < sig.length() && Character.isJavaIdentifierPart(sig.charAt(i));
-            if (isIdent) {
-                if (start < 0) {
-                    start = i;
+        int identifierStart = -1;
+        for (int i = 0; i <= signature.length(); i++) {
+            boolean isIdentifierChar = i < signature.length() && Character.isJavaIdentifierPart(signature.charAt(i));
+            if (isIdentifierChar) {
+                if (identifierStart < 0) {
+                    identifierStart = i;
                 }
-            } else if (start >= 0) {
-                used.add(sig.substring(start, i));
-                start = -1;
+            } else if (identifierStart >= 0) {
+                usedNames.add(signature.substring(identifierStart, i));
+                identifierStart = -1;
             }
         }
     }

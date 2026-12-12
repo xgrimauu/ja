@@ -16,24 +16,24 @@ public final class WildcardImportRule implements LintRule {
     }
 
     @Override
-    public void check(CompilationUnitTree unit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> out) {
+    public void check(CompilationUnitTree compilationUnit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> diagnostics) {
         SourcePositions positions = trees.getSourcePositions();
-        LineMap lineMap = unit.getLineMap();
-        for (ImportTree imp : unit.getImports()) {
-            String qual = imp.getQualifiedIdentifier().toString();
-            if (!qual.endsWith(".*")) {
+        LineMap lineMap = compilationUnit.getLineMap();
+        for (ImportTree importTree : compilationUnit.getImports()) {
+            String qualifiedName = importTree.getQualifiedIdentifier().toString();
+            if (!qualifiedName.endsWith(".*")) {
                 continue;
             }
-            long pos = positions.getStartPosition(unit, imp);
-            int line = pos >= 0 ? (int) lineMap.getLineNumber(pos) : 1;
-            int col = pos >= 0 ? (int) lineMap.getColumnNumber(pos) : 1;
-            out.add(new LintDiagnostic(
+            long startPosition = positions.getStartPosition(compilationUnit, importTree);
+            int line = startPosition >= 0 ? (int) lineMap.getLineNumber(startPosition) : 1;
+            int column = startPosition >= 0 ? (int) lineMap.getColumnNumber(startPosition) : 1;
+            diagnostics.add(new LintDiagnostic(
                     filePath,
                     line,
-                    col,
+                    column,
                     "warning",
                     name(),
-                    "wildcard import: " + qual));
+                    "wildcard import: " + qualifiedName));
         }
     }
 }

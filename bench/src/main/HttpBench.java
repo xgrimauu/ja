@@ -32,33 +32,33 @@ final class HttpBench {
         send(request(port));
     }
 
-    static Latency measure(int port, int warmup, int samples) throws IOException, InterruptedException {
+    static Latency measure(int port, int warmupCount, int sampleCount) throws IOException, InterruptedException {
         HttpRequest request = request(port);
-        long firstStart = System.nanoTime();
+        long firstStartNanos = System.nanoTime();
         send(request);
-        double firstMs = (System.nanoTime() - firstStart) / 1e6;
+        double firstMs = (System.nanoTime() - firstStartNanos) / 1e6;
 
-        for (int i = 0; i < warmup; i++) {
+        for (int i = 0; i < warmupCount; i++) {
             send(request);
         }
 
-        double[] latencies = new double[samples];
-        long start = System.nanoTime();
-        for (int i = 0; i < samples; i++) {
-            long requestStart = System.nanoTime();
+        double[] latencies = new double[sampleCount];
+        long startNanos = System.nanoTime();
+        for (int i = 0; i < sampleCount; i++) {
+            long requestStartNanos = System.nanoTime();
             send(request);
-            latencies[i] = (System.nanoTime() - requestStart) / 1e6;
+            latencies[i] = (System.nanoTime() - requestStartNanos) / 1e6;
         }
-        double totalSeconds = (System.nanoTime() - start) / 1e9;
+        double totalSeconds = (System.nanoTime() - startNanos) / 1e9;
 
-        double[] sorted = Stats.sorted(latencies);
+        double[] sortedLatencies = Stats.sorted(latencies);
         return new Latency(
                 firstMs,
-                Stats.percentile(sorted, 0.50),
-                Stats.percentile(sorted, 0.95),
-                Stats.percentile(sorted, 0.99),
-                Stats.mean(sorted),
-                samples / totalSeconds);
+                Stats.percentile(sortedLatencies, 0.50),
+                Stats.percentile(sortedLatencies, 0.95),
+                Stats.percentile(sortedLatencies, 0.99),
+                Stats.mean(sortedLatencies),
+                sampleCount / totalSeconds);
     }
 
     private static HttpRequest request(int port) {

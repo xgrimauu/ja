@@ -41,7 +41,7 @@ var builtinWorkerLintRules = []string{
 	"wildcard-import",
 }
 
-func runLint(jdk JDK, cacheDir, projectDir string, opts LintOptions) (LintResult, error) {
+func runLint(jdk JDK, cacheDir, projectDir string, options LintOptions) (LintResult, error) {
 	start := time.Now()
 
 	var targetFileAbs string
@@ -49,31 +49,31 @@ func runLint(jdk JDK, cacheDir, projectDir string, opts LintOptions) (LintResult
 	var resolvedDir string
 	var filesToCompile []string
 
-	if opts.File != "" {
-		st, err := os.Stat(opts.File)
+	if options.File != "" {
+		fileInfo, err := os.Stat(options.File)
 		if err != nil {
 			return LintResult{}, err
 		}
-		if st.IsDir() {
-			return LintResult{}, fmt.Errorf("%s is a directory; pass a single .java file to --file", opts.File)
+		if fileInfo.IsDir() {
+			return LintResult{}, fmt.Errorf("%s is a directory; pass a single .java file to --file", options.File)
 		}
-		if !strings.HasSuffix(opts.File, ".java") {
-			return LintResult{}, fmt.Errorf("%s is not a .java file", opts.File)
+		if !strings.HasSuffix(options.File, ".java") {
+			return LintResult{}, fmt.Errorf("%s is not a .java file", options.File)
 		}
-		absFile, err := filepath.Abs(opts.File)
+		absFile, err := filepath.Abs(options.File)
 		if err != nil {
 			return LintResult{}, err
 		}
 		targetFileAbs = absFile
 
-		if projRoot, m := findEnclosingProject(absFile, projectDir); projRoot != "" {
-			resolvedDir = projRoot
-			manifest = m
-			sources, _, _, err := collectSources(projRoot)
+		if projectRoot, foundManifest := findEnclosingProject(absFile, projectDir); projectRoot != "" {
+			resolvedDir = projectRoot
+			manifest = foundManifest
+			sources, _, _, err := collectSources(projectRoot)
 			if err == nil && containsSourceAbs(sources, absFile) {
 				filesToCompile = make([]string, len(sources))
-				for i, s := range sources {
-					filesToCompile[i] = s.AbsPath
+				for i, source := range sources {
+					filesToCompile[i] = source.AbsPath
 				}
 			}
 		}
@@ -86,40 +86,40 @@ func runLint(jdk JDK, cacheDir, projectDir string, opts LintOptions) (LintResult
 			return LintResult{}, err
 		}
 		resolvedDir = absDir
-		m, hasManifest, err := loadManifest(absDir)
+		loadedManifest, hasManifest, err := loadManifest(absDir)
 		if err != nil {
 			return LintResult{}, err
 		}
 		if hasManifest {
-			manifest = m
+			manifest = loadedManifest
 		}
 		sources, _, _, err := collectSources(absDir)
 		if err != nil {
 			return LintResult{}, err
 		}
 		filesToCompile = make([]string, len(sources))
-		for i, s := range sources {
-			filesToCompile[i] = s.AbsPath
+		for i, source := range sources {
+			filesToCompile[i] = source.AbsPath
 		}
 	}
 
-	effectiveRelease := opts.Release
+	effectiveRelease := options.Release
 	if effectiveRelease == "" && manifest != nil && manifest.Java > 0 {
 		effectiveRelease = strconv.Itoa(manifest.Java)
 	}
-	if opts.EnablePreview && effectiveRelease == "" && jdk.MajorVersion > 0 {
+	if options.EnablePreview && effectiveRelease == "" && jdk.MajorVersion > 0 {
 		effectiveRelease = strconv.Itoa(jdk.MajorVersion)
 	}
 
 	var classpaths []string
 	var processorPaths []string
 	if manifest != nil && resolvedDir != "" {
-		compileOpts := CompileOptions{
+		compileOptions := CompileOptions{
 			Release:       effectiveRelease,
-			EnablePreview: opts.EnablePreview,
-			NoDaemon:      opts.NoDaemon,
+			EnablePreview: options.EnablePreview,
+			NoDaemon:      options.NoDaemon,
 		}
-		deps, err := resolveProjectDeps(jdk, cacheDir, resolvedDir, manifest, compileOpts, false)
+		deps, err := resolveProjectDeps(jdk, cacheDir, resolvedDir, manifest, compileOptions, false)
 		if err != nil {
 			return LintResult{}, err
 		}
@@ -128,95 +128,95 @@ func runLint(jdk JDK, cacheDir, projectDir string, opts LintOptions) (LintResult
 	}
 
 	xlintFlag := buildXLintFlag(manifest)
-	javacOpts := []string{"-encoding", "UTF-8", "-parameters", xlintFlag}
+	javacOptions := []string{"-encoding", "UTF-8", "-parameters", xlintFlag}
 	if len(classpaths) > 0 {
-		javacOpts = append(javacOpts, "-cp", strings.Join(classpaths, string(os.PathListSeparator)))
+		javacOptions = append(javacOptions, "-cp", strings.Join(classpaths, string(os.PathListSeparator)))
 	}
 	if len(processorPaths) > 0 {
-		tmpRoot := filepath.Join(cacheDir, "tmp")
-		if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
+		tempRoot := filepath.Join(cacheDir, "tmp")
+		if err := os.MkdirAll(tempRoot, 0o755); err != nil {
 			return LintResult{}, err
 		}
-		tmpDir, err := os.MkdirTemp(tmpRoot, "lint-*")
+		tempDir, err := os.MkdirTemp(tempRoot, "lint-*")
 		if err != nil {
 			return LintResult{}, err
 		}
-		defer os.RemoveAll(tmpDir)
-		tmpGen := filepath.Join(tmpDir, "generated")
-		if err := os.MkdirAll(tmpGen, 0o755); err != nil {
+		defer os.RemoveAll(tempDir)
+		generatedDir := filepath.Join(tempDir, "generated")
+		if err := os.MkdirAll(generatedDir, 0o755); err != nil {
 			return LintResult{}, err
 		}
-		javacOpts = append(javacOpts,
-			"-d", tmpDir,
+		javacOptions = append(javacOptions,
+			"-d", tempDir,
 			"-proc:full",
 			"-processorpath", strings.Join(processorPaths, string(os.PathListSeparator)),
-			"-s", tmpGen,
+			"-s", generatedDir,
 		)
 	} else {
-		javacOpts = append(javacOpts, "-proc:none")
+		javacOptions = append(javacOptions, "-proc:none")
 	}
 	if effectiveRelease != "" {
-		javacOpts = append(javacOpts, "--release", effectiveRelease)
+		javacOptions = append(javacOptions, "--release", effectiveRelease)
 	}
-	if opts.EnablePreview {
-		javacOpts = append(javacOpts, "--enable-preview")
+	if options.EnablePreview {
+		javacOptions = append(javacOptions, "--enable-preview")
 	}
 
 	activeRules := activeWorkerLintRules(manifest)
-	var resp workerResponse
+	var response workerResponse
 	usedWorker := false
 
-	if !opts.NoDaemon {
-		r, err := lintViaDaemon(jdk, cacheDir, javacOpts, activeRules, filesToCompile)
+	if !options.NoDaemon {
+		daemonResponse, err := lintViaDaemon(jdk, cacheDir, javacOptions, activeRules, filesToCompile)
 		if err == nil {
-			resp = r
+			response = daemonResponse
 			usedWorker = true
 		} else {
-			var unavail daemonUnavailableError
-			if !errors.As(err, &unavail) {
+			var unavailableErr daemonUnavailableError
+			if !errors.As(err, &unavailableErr) {
 				return LintResult{}, err
 			}
 		}
 	}
 
 	if !usedWorker {
-		r, err := lintViaStdio(jdk, cacheDir, javacOpts, activeRules, filesToCompile)
+		stdioResponse, err := lintViaStdio(jdk, cacheDir, javacOptions, activeRules, filesToCompile)
 		if err != nil {
 			return LintResult{}, err
 		}
-		resp = r
+		response = stdioResponse
 	}
 
-	var diags []LintDiagnostic
-	if err := json.Unmarshal([]byte(resp.Diagnostics), &diags); err != nil {
-		if !resp.OK && strings.TrimSpace(resp.Diagnostics) != "" {
-			return LintResult{}, errors.New(strings.TrimSpace(resp.Diagnostics))
+	var diagnostics []LintDiagnostic
+	if err := json.Unmarshal([]byte(response.Diagnostics), &diagnostics); err != nil {
+		if !response.OK && strings.TrimSpace(response.Diagnostics) != "" {
+			return LintResult{}, errors.New(strings.TrimSpace(response.Diagnostics))
 		}
 		return LintResult{}, fmt.Errorf("decode worker lint diagnostics: %w", err)
 	}
-	if !resp.OK && len(diags) == 0 {
+	if !response.OK && len(diagnostics) == 0 {
 		return LintResult{}, errors.New("javac lint failed")
 	}
 
 	if targetFileAbs != "" {
-		diags = filterDiagnosticsForFile(diags, targetFileAbs)
+		diagnostics = filterDiagnosticsForFile(diagnostics, targetFileAbs)
 	}
-	diags = applyLintLevels(diags, manifest)
-	sort.Slice(diags, func(i, j int) bool {
-		if diags[i].File != diags[j].File {
-			return diags[i].File < diags[j].File
+	diagnostics = applyLintLevels(diagnostics, manifest)
+	sort.Slice(diagnostics, func(i, j int) bool {
+		if diagnostics[i].File != diagnostics[j].File {
+			return diagnostics[i].File < diagnostics[j].File
 		}
-		if diags[i].Line != diags[j].Line {
-			return diags[i].Line < diags[j].Line
+		if diagnostics[i].Line != diagnostics[j].Line {
+			return diagnostics[i].Line < diagnostics[j].Line
 		}
-		if diags[i].Column != diags[j].Column {
-			return diags[i].Column < diags[j].Column
+		if diagnostics[i].Column != diagnostics[j].Column {
+			return diagnostics[i].Column < diagnostics[j].Column
 		}
-		return diags[i].Rule < diags[j].Rule
+		return diagnostics[i].Rule < diagnostics[j].Rule
 	})
 
 	return LintResult{
-		Diagnostics: diags,
+		Diagnostics: diagnostics,
 		Manifest:    manifest,
 		FileCount:   len(filesToCompile),
 		UsedWorker:  usedWorker,
@@ -224,17 +224,17 @@ func runLint(jdk JDK, cacheDir, projectDir string, opts LintOptions) (LintResult
 	}, nil
 }
 
-func buildXLintFlag(m *Manifest) string {
+func buildXLintFlag(manifest *Manifest) string {
 	parts := []string{"all", "-processing"}
-	if m != nil && len(m.Lint) > 0 {
-		rules := make([]string, 0, len(m.Lint))
-		for rule := range m.Lint {
+	if manifest != nil && len(manifest.Lint) > 0 {
+		rules := make([]string, 0, len(manifest.Lint))
+		for rule := range manifest.Lint {
 			rules = append(rules, rule)
 		}
 		sort.Strings(rules)
 		for _, rule := range rules {
-			lvl, _ := manifestLintLevel(m, rule)
-			if lvl == "off" && !isWorkerLintRule(rule) {
+			level, _ := manifestLintLevel(manifest, rule)
+			if level == "off" && !isWorkerLintRule(rule) {
 				parts = append(parts, "-"+strings.TrimPrefix(rule, "-"))
 			}
 		}
@@ -243,62 +243,62 @@ func buildXLintFlag(m *Manifest) string {
 }
 
 func isWorkerLintRule(name string) bool {
-	for _, r := range builtinWorkerLintRules {
-		if r == name {
+	for _, rule := range builtinWorkerLintRules {
+		if rule == name {
 			return true
 		}
 	}
 	return false
 }
 
-func activeWorkerLintRules(m *Manifest) []string {
+func activeWorkerLintRules(manifest *Manifest) []string {
 	var active []string
-	for _, r := range builtinWorkerLintRules {
-		if !isLintRuleDisabled(m, r) {
-			active = append(active, r)
+	for _, rule := range builtinWorkerLintRules {
+		if !isLintRuleDisabled(manifest, rule) {
+			active = append(active, rule)
 		}
 	}
 	return active
 }
 
-func isLintRuleDisabled(m *Manifest, rule string) bool {
-	lvl, configured := manifestLintLevel(m, rule)
-	return configured && lvl == "off"
+func isLintRuleDisabled(manifest *Manifest, rule string) bool {
+	level, configured := manifestLintLevel(manifest, rule)
+	return configured && level == "off"
 }
 
-func applyLintLevels(diags []LintDiagnostic, m *Manifest) []LintDiagnostic {
-	if m == nil || len(m.Lint) == 0 {
-		return diags
+func applyLintLevels(diagnostics []LintDiagnostic, manifest *Manifest) []LintDiagnostic {
+	if manifest == nil || len(manifest.Lint) == 0 {
+		return diagnostics
 	}
-	out := make([]LintDiagnostic, 0, len(diags))
-	for _, d := range diags {
-		if d.Rule == "compile" {
-			out = append(out, d)
+	filtered := make([]LintDiagnostic, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Rule == "compile" {
+			filtered = append(filtered, diagnostic)
 			continue
 		}
-		lvl, configured := manifestLintLevel(m, d.Rule)
+		level, configured := manifestLintLevel(manifest, diagnostic.Rule)
 		if configured {
-			if lvl == "off" {
+			if level == "off" {
 				continue
 			}
-			if lvl == "warn" {
-				d.Severity = "warning"
-			} else if lvl == "error" {
-				d.Severity = "error"
+			if level == "warn" {
+				diagnostic.Severity = "warning"
+			} else if level == "error" {
+				diagnostic.Severity = "error"
 			}
 		}
-		out = append(out, d)
+		filtered = append(filtered, diagnostic)
 	}
-	return out
+	return filtered
 }
 
-func hasBlockingLintFindings(diags []LintDiagnostic, m *Manifest, strict bool) bool {
-	for _, d := range diags {
-		if d.Severity == "error" || strict {
+func hasBlockingLintFindings(diagnostics []LintDiagnostic, manifest *Manifest, strict bool) bool {
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Severity == "error" || strict {
 			return true
 		}
-		lvl, configured := manifestLintLevel(m, d.Rule)
-		if !configured || lvl != "warn" {
+		level, configured := manifestLintLevel(manifest, diagnostic.Rule)
+		if !configured || level != "warn" {
 			return true
 		}
 	}
@@ -309,16 +309,16 @@ func findEnclosingProject(absFile, hintDir string) (string, *Manifest) {
 	if hintDir != "" {
 		if absHint, err := filepath.Abs(hintDir); err == nil {
 			if isPathWithin(absFile, absHint) {
-				if m, ok, err := loadManifest(absHint); err == nil && ok {
-					return absHint, m
+				if manifest, found, err := loadManifest(absHint); err == nil && found {
+					return absHint, manifest
 				}
 			}
 		}
 	}
 	dir := filepath.Dir(absFile)
 	for {
-		if m, ok, err := loadManifest(dir); err == nil && ok {
-			return dir, m
+		if manifest, found, err := loadManifest(dir); err == nil && found {
+			return dir, manifest
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -329,57 +329,57 @@ func findEnclosingProject(absFile, hintDir string) (string, *Manifest) {
 }
 
 func isPathWithin(path, root string) bool {
-	rel, err := filepath.Rel(root, path)
+	relativePath, err := filepath.Rel(root, path)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+	return relativePath != ".." && !strings.HasPrefix(relativePath, ".."+string(os.PathSeparator))
 }
 
 func containsSourceAbs(sources []sourceFile, absPath string) bool {
-	clean := filepath.Clean(absPath)
-	for _, s := range sources {
-		if filepath.Clean(s.AbsPath) == clean {
+	cleanTarget := filepath.Clean(absPath)
+	for _, source := range sources {
+		if filepath.Clean(source.AbsPath) == cleanTarget {
 			return true
 		}
 	}
 	return false
 }
 
-func filterDiagnosticsForFile(diags []LintDiagnostic, targetAbs string) []LintDiagnostic {
+func filterDiagnosticsForFile(diagnostics []LintDiagnostic, targetAbs string) []LintDiagnostic {
 	targetClean := filepath.Clean(targetAbs)
-	targetEval, _ := filepath.EvalSymlinks(targetClean)
-	var out []LintDiagnostic
-	for _, d := range diags {
-		if d.File == "" {
-			out = append(out, d)
+	resolvedTarget, _ := filepath.EvalSymlinks(targetClean)
+	var filtered []LintDiagnostic
+	for _, diagnostic := range diagnostics {
+		if diagnostic.File == "" {
+			filtered = append(filtered, diagnostic)
 			continue
 		}
-		clean := filepath.Clean(d.File)
-		if clean == targetClean {
-			out = append(out, d)
+		cleanFile := filepath.Clean(diagnostic.File)
+		if cleanFile == targetClean {
+			filtered = append(filtered, diagnostic)
 			continue
 		}
-		if targetEval != "" {
-			if eval, err := filepath.EvalSymlinks(clean); err == nil && eval == targetEval {
-				out = append(out, d)
+		if resolvedTarget != "" {
+			if resolvedFile, err := filepath.EvalSymlinks(cleanFile); err == nil && resolvedFile == resolvedTarget {
+				filtered = append(filtered, diagnostic)
 			}
 		}
 	}
-	return out
+	return filtered
 }
 
 func displayLintPath(file, cwd string) string {
 	if file == "" || cwd == "" {
 		return file
 	}
-	if rel, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(rel, "..") {
-		return filepath.ToSlash(rel)
+	if relativePath, err := filepath.Rel(cwd, file); err == nil && !strings.HasPrefix(relativePath, "..") {
+		return filepath.ToSlash(relativePath)
 	}
-	if evalCwd, err := filepath.EvalSymlinks(cwd); err == nil {
-		if evalFile, err := filepath.EvalSymlinks(file); err == nil {
-			if rel, err := filepath.Rel(evalCwd, evalFile); err == nil && !strings.HasPrefix(rel, "..") {
-				return filepath.ToSlash(rel)
+	if resolvedCwd, err := filepath.EvalSymlinks(cwd); err == nil {
+		if resolvedFile, err := filepath.EvalSymlinks(file); err == nil {
+			if relativePath, err := filepath.Rel(resolvedCwd, resolvedFile); err == nil && !strings.HasPrefix(relativePath, "..") {
+				return filepath.ToSlash(relativePath)
 			}
 		}
 	}

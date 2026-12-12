@@ -73,11 +73,11 @@ public final class JaWorker {
     }
 
     private static void runStdio() throws IOException {
-        BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-        PrintWriter out = new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), true);
+        BufferedReader reader = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
+        PrintWriter writer = new PrintWriter(new OutputStreamWriter(System.out, StandardCharsets.UTF_8), true);
         String line;
-        while ((line = in.readLine()) != null) {
-            boolean keepRunning = handleLine(line, out);
+        while ((line = reader.readLine()) != null) {
+            boolean keepRunning = handleLine(line, writer);
             if (!keepRunning) {
                 break;
             }
@@ -85,13 +85,13 @@ public final class JaWorker {
     }
 
     private static void runSocketDaemon(Path socketPath, long idleSeconds) throws IOException {
-        Path parent = socketPath.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        Path parentDir = socketPath.getParent();
+        if (parentDir != null) {
+            Files.createDirectories(parentDir);
         }
         Files.deleteIfExists(socketPath);
-        ServerSocketChannel server = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
-        server.bind(UnixDomainSocketAddress.of(socketPath));
+        ServerSocketChannel serverChannel = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
+        serverChannel.bind(UnixDomainSocketAddress.of(socketPath));
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try {
@@ -106,13 +106,13 @@ public final class JaWorker {
                 while (RUNNING.get()) {
                     try {
                         Thread.sleep(2000);
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException interrupted) {
                         return;
                     }
                     if (System.nanoTime() - LAST_ACTIVITY.get() >= idleNanos) {
                         RUNNING.set(false);
                         try {
-                            server.close();
+                            serverChannel.close();
                         } catch (IOException ignored) {
                         }
                         try {
@@ -129,45 +129,45 @@ public final class JaWorker {
 
         try {
             while (RUNNING.get()) {
-                SocketChannel client;
+                SocketChannel clientChannel;
                 try {
-                    client = server.accept();
-                } catch (IOException e) {
+                    clientChannel = serverChannel.accept();
+                } catch (IOException acceptException) {
                     if (!RUNNING.get()) {
                         break;
                     }
-                    throw e;
+                    throw acceptException;
                 }
-                Thread handler = new Thread(() -> serveClient(client, server, socketPath));
-                handler.setDaemon(true);
-                handler.start();
+                Thread clientThread = new Thread(() -> serveClient(clientChannel, serverChannel, socketPath));
+                clientThread.setDaemon(true);
+                clientThread.start();
             }
         } finally {
             try {
-                server.close();
+                serverChannel.close();
             } catch (IOException ignored) {
             }
             Files.deleteIfExists(socketPath);
         }
     }
 
-    private static void serveClient(SocketChannel client, ServerSocketChannel server, Path socketPath) {
-        try (SocketChannel ch = client;
-             BufferedReader in = new BufferedReader(new InputStreamReader(Channels.newInputStream(ch), StandardCharsets.UTF_8));
-             PrintWriter out = new PrintWriter(new OutputStreamWriter(Channels.newOutputStream(ch), StandardCharsets.UTF_8), true)) {
+    private static void serveClient(SocketChannel clientChannel, ServerSocketChannel serverChannel, Path socketPath) {
+        try (SocketChannel channel = clientChannel;
+             BufferedReader reader = new BufferedReader(new InputStreamReader(Channels.newInputStream(channel), StandardCharsets.UTF_8));
+             PrintWriter writer = new PrintWriter(new OutputStreamWriter(Channels.newOutputStream(channel), StandardCharsets.UTF_8), true)) {
             String line;
-            while ((line = in.readLine()) != null) {
+            while ((line = reader.readLine()) != null) {
                 LAST_ACTIVITY.set(System.nanoTime());
-                boolean keepRunning = handleLine(line, out);
+                boolean keepRunning = handleLine(line, writer);
                 if (!keepRunning) {
                     RUNNING.set(false);
-                    out.flush();
+                    writer.flush();
                     try {
-                        ch.shutdownOutput();
+                        channel.shutdownOutput();
                     } catch (IOException ignored) {
                     }
                     try {
-                        server.close();
+                        serverChannel.close();
                     } catch (IOException ignored) {
                     }
                     try {
@@ -181,28 +181,28 @@ public final class JaWorker {
         }
     }
 
-    private static boolean handleLine(String line, PrintWriter out) {
+    private static boolean handleLine(String line, PrintWriter writer) {
         LAST_ACTIVITY.set(System.nanoTime());
         if (line.isEmpty()) {
             return true;
         }
         if ("PING".equals(line)) {
-            out.println("PONG");
+            writer.println("PONG");
             return true;
         }
         if ("STOP".equals(line)) {
-            out.println("BYE");
+            writer.println("BYE");
             return false;
         }
         if (line.startsWith("COMPILE ")) {
-            out.println(handleCompile(line));
+            writer.println(handleCompile(line));
             return true;
         }
         if (line.startsWith("LINT ")) {
-            out.println(handleLint(line));
+            writer.println(handleLint(line));
             return true;
         }
-        out.println("ERR 0 " + encode("unknown command: " + line));
+        writer.println("ERR 0 " + encode("unknown command: " + line));
         return true;
     }
 
@@ -213,41 +213,41 @@ public final class JaWorker {
             return "ERR 0 " + encode("malformed COMPILE request");
         }
 
-        int numOpts;
+        int optionCount;
         try {
-            numOpts = Integer.parseInt(parts[1]);
-        } catch (NumberFormatException e) {
+            optionCount = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException formatException) {
             return "ERR 0 " + encode("invalid option count");
         }
-        if (numOpts < 0 || parts.length < 2 + numOpts + 1) {
+        if (optionCount < 0 || parts.length < 2 + optionCount + 1) {
             return "ERR 0 " + encode("invalid COMPILE argument count");
         }
 
-        List<String> options = new ArrayList<>(numOpts);
-        for (int i = 0; i < numOpts; i++) {
+        List<String> options = new ArrayList<>(optionCount);
+        for (int i = 0; i < optionCount; i++) {
             options.add(decode(parts[2 + i]));
         }
-        List<String> files = new ArrayList<>(parts.length - 2 - numOpts);
-        for (int i = 2 + numOpts; i < parts.length; i++) {
+        List<String> files = new ArrayList<>(parts.length - 2 - optionCount);
+        for (int i = 2 + optionCount; i < parts.length; i++) {
             files.add(decode(parts[i]));
         }
 
         StringWriter writer = new StringWriter();
-        boolean ok = false;
+        boolean succeeded = false;
         synchronized (COMPILE_LOCK) {
-            try (StandardJavaFileManager fm = COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
-                Iterable<? extends JavaFileObject> units = fm.getJavaFileObjectsFromStrings(files);
-                JavaCompiler.CompilationTask task = COMPILER.getTask(writer, fm, null, options, null, units);
-                ok = Boolean.TRUE.equals(task.call());
-            } catch (Exception e) {
+            try (StandardJavaFileManager fileManager = COMPILER.getStandardFileManager(null, null, StandardCharsets.UTF_8)) {
+                Iterable<? extends JavaFileObject> compilationUnits = fileManager.getJavaFileObjectsFromStrings(files);
+                JavaCompiler.CompilationTask task = COMPILER.getTask(writer, fileManager, null, options, null, compilationUnits);
+                succeeded = Boolean.TRUE.equals(task.call());
+            } catch (Exception compileException) {
                 if (writer.getBuffer().length() == 0) {
-                    writer.write(e.getMessage() != null ? e.getMessage() : e.toString());
+                    writer.write(compileException.getMessage() != null ? compileException.getMessage() : compileException.toString());
                 }
             }
         }
 
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L;
-        String status = ok ? "OK" : "ERR";
+        String status = succeeded ? "OK" : "ERR";
         return status + " " + elapsedMs + " " + encode(writer.toString());
     }
 
@@ -258,38 +258,38 @@ public final class JaWorker {
             return "ERR 0 " + encode("malformed LINT request");
         }
 
-        int numOpts;
+        int optionCount;
         try {
-            numOpts = Integer.parseInt(parts[1]);
-        } catch (NumberFormatException e) {
+            optionCount = Integer.parseInt(parts[1]);
+        } catch (NumberFormatException formatException) {
             return "ERR 0 " + encode("invalid lint option count");
         }
-        int rulesIdx = 2 + numOpts;
-        if (numOpts < 0 || rulesIdx >= parts.length) {
+        int rulesIndex = 2 + optionCount;
+        if (optionCount < 0 || rulesIndex >= parts.length) {
             return "ERR 0 " + encode("invalid LINT option count");
         }
 
-        int numRules;
+        int ruleCount;
         try {
-            numRules = Integer.parseInt(parts[rulesIdx]);
-        } catch (NumberFormatException e) {
+            ruleCount = Integer.parseInt(parts[rulesIndex]);
+        } catch (NumberFormatException formatException) {
             return "ERR 0 " + encode("invalid lint rule count");
         }
-        int filesIdx = rulesIdx + 1 + numRules;
-        if (numRules < 0 || filesIdx >= parts.length) {
+        int filesIndex = rulesIndex + 1 + ruleCount;
+        if (ruleCount < 0 || filesIndex >= parts.length) {
             return "ERR 0 " + encode("invalid LINT argument count");
         }
 
-        List<String> options = new ArrayList<>(numOpts);
-        for (int i = 0; i < numOpts; i++) {
+        List<String> options = new ArrayList<>(optionCount);
+        for (int i = 0; i < optionCount; i++) {
             options.add(decode(parts[2 + i]));
         }
-        List<String> rules = new ArrayList<>(numRules);
-        for (int i = 0; i < numRules; i++) {
-            rules.add(decode(parts[rulesIdx + 1 + i]));
+        List<String> rules = new ArrayList<>(ruleCount);
+        for (int i = 0; i < ruleCount; i++) {
+            rules.add(decode(parts[rulesIndex + 1 + i]));
         }
-        List<String> files = new ArrayList<>(parts.length - filesIdx);
-        for (int i = filesIdx; i < parts.length; i++) {
+        List<String> files = new ArrayList<>(parts.length - filesIndex);
+        for (int i = filesIndex; i < parts.length; i++) {
             files.add(decode(parts[i]));
         }
 
@@ -303,11 +303,11 @@ public final class JaWorker {
         return status + " " + elapsedMs + " " + encode(LintDiagnostic.toJsonArray(result.diagnostics()));
     }
 
-    private static String encode(String s) {
-        return Base64.getEncoder().encodeToString(s.getBytes(StandardCharsets.UTF_8));
+    private static String encode(String text) {
+        return Base64.getEncoder().encodeToString(text.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String decode(String s) {
-        return new String(Base64.getDecoder().decode(s), StandardCharsets.UTF_8);
+    private static String decode(String encoded) {
+        return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
     }
 }

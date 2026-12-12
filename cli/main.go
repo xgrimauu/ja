@@ -25,9 +25,9 @@ const jaVersion = "0.3.0"
 
 type stringSliceFlag []string
 
-func (s *stringSliceFlag) String() string { return strings.Join(*s, " ") }
-func (s *stringSliceFlag) Set(v string) error {
-	*s = append(*s, v)
+func (values *stringSliceFlag) String() string { return strings.Join(*values, " ") }
+func (values *stringSliceFlag) Set(value string) error {
+	*values = append(*values, value)
 	return nil
 }
 
@@ -74,8 +74,8 @@ func runCLI(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 }
 
-func printUsage(w io.Writer) {
-	fmt.Fprint(w, `ja - fast Java build and run tool
+func printUsage(writer io.Writer) {
+	fmt.Fprint(writer, `ja - fast Java build and run tool
 
 Usage:
   ja run [flags] [file.java|dir] [args...]
@@ -131,38 +131,38 @@ Flags for lint:
 
 func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	totalStart := time.Now()
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flagSet := flag.NewFlagSet("run", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 
-	var opts CompileOptions
+	var options CompileOptions
 	var explicitMain string
 	var showTiming bool
 	var jvmArgs stringSliceFlag
 
-	fs.StringVar(&opts.Release, "release", "", "target Java release")
-	fs.BoolVar(&opts.EnablePreview, "enable-preview", false, "enable preview features")
-	fs.StringVar(&explicitMain, "main", "", "main class name")
-	fs.Var(&jvmArgs, "jvm-arg", "extra JVM argument")
-	fs.BoolVar(&opts.NoCache, "no-cache", false, "bypass build cache")
-	fs.BoolVar(&opts.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
-	fs.BoolVar(&showTiming, "timing", false, "print timings")
+	flagSet.StringVar(&options.Release, "release", "", "target Java release")
+	flagSet.BoolVar(&options.EnablePreview, "enable-preview", false, "enable preview features")
+	flagSet.StringVar(&explicitMain, "main", "", "main class name")
+	flagSet.Var(&jvmArgs, "jvm-arg", "extra JVM argument")
+	flagSet.BoolVar(&options.NoCache, "no-cache", false, "bypass build cache")
+	flagSet.BoolVar(&options.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
+	flagSet.BoolVar(&showTiming, "timing", false, "print timings")
 
-	if err := fs.Parse(args); err != nil {
+	if err := flagSet.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
 
-	rest := fs.Args()
+	remainingArgs := flagSet.Args()
 	targetPath := "."
-	var progArgs []string
-	if len(rest) > 0 {
-		if strings.HasPrefix(rest[0], "-") {
-			progArgs = rest
+	var programArgs []string
+	if len(remainingArgs) > 0 {
+		if strings.HasPrefix(remainingArgs[0], "-") {
+			programArgs = remainingArgs
 		} else {
-			targetPath = rest[0]
-			progArgs = rest[1:]
+			targetPath = remainingArgs[0]
+			programArgs = remainingArgs[1:]
 		}
 	}
 
@@ -178,7 +178,7 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	var deps ResolvedDeps
-	var depsDur time.Duration
+	var depsDuration time.Duration
 	if isExistingDir(targetPath) {
 		manifest, hasManifest, err := loadManifest(targetPath)
 		if err != nil {
@@ -186,15 +186,15 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		if hasManifest {
-			if opts.Release == "" && manifest.Java > 0 {
-				opts.Release = strconv.Itoa(manifest.Java)
+			if options.Release == "" && manifest.Java > 0 {
+				options.Release = strconv.Itoa(manifest.Java)
 			}
 			if explicitMain == "" && manifest.Main != "" {
 				explicitMain = manifest.Main
 			}
 			depsStart := time.Now()
-			deps, err = resolveProjectDeps(jdk, cacheDir, targetPath, manifest, opts, false)
-			depsDur = time.Since(depsStart)
+			deps, err = resolveProjectDeps(jdk, cacheDir, targetPath, manifest, options, false)
+			depsDuration = time.Since(depsStart)
 			if err != nil {
 				printCompileError(stderr, "run", err)
 				return 1
@@ -202,54 +202,54 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	res, err := compileTargetWithInputs(jdk, cacheDir, targetPath, opts, deps.BuildInputs())
+	compileResult, err := compileTargetWithInputs(jdk, cacheDir, targetPath, options, deps.BuildInputs())
 	if err != nil {
 		printCompileError(stderr, "run", err)
 		return 1
 	}
-	if strings.TrimSpace(res.Diagnostics) != "" {
-		fmt.Fprint(stderr, res.Diagnostics)
+	if strings.TrimSpace(compileResult.Diagnostics) != "" {
+		fmt.Fprint(stderr, compileResult.Diagnostics)
 	}
 
 	absTarget, _ := filepath.Abs(targetPath)
-	mainClass, err := selectMainClass(res.MainClasses, filepath.Base(absTarget), explicitMain)
+	mainClass, err := selectMainClass(compileResult.MainClasses, filepath.Base(absTarget), explicitMain)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja run: %v\n", err)
 		return 1
 	}
 
-	runCP := []string{res.ClassesDir}
-	if mainResDir := projectResourcesDir(targetPath, "main"); mainResDir != "" {
-		runCP = append(runCP, mainResDir)
+	runClasspath := []string{compileResult.ClassesDir}
+	if mainResourcesDir := projectResourcesDir(targetPath, "main"); mainResourcesDir != "" {
+		runClasspath = append(runClasspath, mainResourcesDir)
 	}
-	runCP = append(runCP, deps.Classpaths()...)
-	javaArgs := make([]string, 0, len(jvmArgs)+len(progArgs)+4)
-	if opts.EnablePreview {
+	runClasspath = append(runClasspath, deps.Classpaths()...)
+	javaArgs := make([]string, 0, len(jvmArgs)+len(programArgs)+4)
+	if options.EnablePreview {
 		javaArgs = append(javaArgs, "--enable-preview")
 	}
 	javaArgs = append(javaArgs, jvmArgs...)
-	javaArgs = append(javaArgs, "-cp", strings.Join(runCP, string(os.PathListSeparator)), mainClass)
-	javaArgs = append(javaArgs, progArgs...)
+	javaArgs = append(javaArgs, "-cp", strings.Join(runClasspath, string(os.PathListSeparator)), mainClass)
+	javaArgs = append(javaArgs, programArgs...)
 
 	runStart := time.Now()
 	exitCode, err := execJava(jdk.Java, javaArgs, stdin, stdout, stderr)
-	runDur := time.Since(runStart)
+	runDuration := time.Since(runStart)
 
 	if showTiming {
 		if len(deps.AllEntries()) > 0 {
 			fmt.Fprintf(stderr, "ja: deps %s (%d), compile %s (%s), run %s, total %s\n",
-				formatDuration(depsDur),
+				formatDuration(depsDuration),
 				len(deps.AllEntries()),
-				formatDuration(res.Duration),
-				compileModeLabel(res),
-				formatDuration(runDur),
+				formatDuration(compileResult.Duration),
+				compileModeLabel(compileResult),
+				formatDuration(runDuration),
 				formatDuration(time.Since(totalStart)),
 			)
 		} else {
 			fmt.Fprintf(stderr, "ja: compile %s (%s), run %s, total %s\n",
-				formatDuration(res.Duration),
-				compileModeLabel(res),
-				formatDuration(runDur),
+				formatDuration(compileResult.Duration),
+				compileModeLabel(compileResult),
+				formatDuration(runDuration),
 				formatDuration(time.Since(totalStart)),
 			)
 		}
@@ -264,39 +264,39 @@ func cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 func cmdBuild(args []string, stdout, stderr io.Writer) int {
 	totalStart := time.Now()
-	reordered := reorderBuildArgs(args)
+	reorderedArgs := reorderBuildArgs(args)
 
-	fs := flag.NewFlagSet("build", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flagSet := flag.NewFlagSet("build", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 
-	var opts CompileOptions
-	var outPath string
+	var options CompileOptions
+	var outputPath string
 	var explicitMain string
 	var showTiming bool
 
-	fs.StringVar(&outPath, "o", "", "output .jar file or directory")
-	fs.StringVar(&opts.Release, "release", "", "target Java release")
-	fs.BoolVar(&opts.EnablePreview, "enable-preview", false, "enable preview features")
-	fs.StringVar(&explicitMain, "main", "", "Main-Class for JAR manifest")
-	fs.BoolVar(&opts.NoCache, "no-cache", false, "bypass build cache")
-	fs.BoolVar(&opts.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
-	fs.BoolVar(&showTiming, "timing", false, "print timings")
+	flagSet.StringVar(&outputPath, "o", "", "output .jar file or directory")
+	flagSet.StringVar(&options.Release, "release", "", "target Java release")
+	flagSet.BoolVar(&options.EnablePreview, "enable-preview", false, "enable preview features")
+	flagSet.StringVar(&explicitMain, "main", "", "Main-Class for JAR manifest")
+	flagSet.BoolVar(&options.NoCache, "no-cache", false, "bypass build cache")
+	flagSet.BoolVar(&options.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
+	flagSet.BoolVar(&showTiming, "timing", false, "print timings")
 
-	if err := fs.Parse(reordered); err != nil {
+	if err := flagSet.Parse(reorderedArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
 
-	rest := fs.Args()
-	if len(rest) > 1 {
+	positionalArgs := flagSet.Args()
+	if len(positionalArgs) > 1 {
 		fmt.Fprintln(stderr, "ja build: expected a single <file.java|dir>")
 		return 2
 	}
 	targetPath := "."
-	if len(rest) == 1 {
-		targetPath = rest[0]
+	if len(positionalArgs) == 1 {
+		targetPath = positionalArgs[0]
 	}
 
 	cacheDir, err := resolveCacheDir()
@@ -312,24 +312,24 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 
 	var manifest *Manifest
 	var deps ResolvedDeps
-	var depsDur time.Duration
+	var depsDuration time.Duration
 	if isExistingDir(targetPath) {
-		m, hasManifest, err := loadManifest(targetPath)
+		loadedManifest, hasManifest, err := loadManifest(targetPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "ja build: %v\n", err)
 			return 1
 		}
 		if hasManifest {
-			manifest = m
-			if opts.Release == "" && m.Java > 0 {
-				opts.Release = strconv.Itoa(m.Java)
+			manifest = loadedManifest
+			if options.Release == "" && loadedManifest.Java > 0 {
+				options.Release = strconv.Itoa(loadedManifest.Java)
 			}
-			if explicitMain == "" && m.Main != "" {
-				explicitMain = m.Main
+			if explicitMain == "" && loadedManifest.Main != "" {
+				explicitMain = loadedManifest.Main
 			}
 			depsStart := time.Now()
-			deps, err = resolveProjectDeps(jdk, cacheDir, targetPath, m, opts, false)
-			depsDur = time.Since(depsStart)
+			deps, err = resolveProjectDeps(jdk, cacheDir, targetPath, loadedManifest, options, false)
+			depsDuration = time.Since(depsStart)
 			if err != nil {
 				printCompileError(stderr, "build", err)
 				return 1
@@ -337,68 +337,68 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	res, err := compileTargetWithInputs(jdk, cacheDir, targetPath, opts, deps.BuildInputs())
+	compileResult, err := compileTargetWithInputs(jdk, cacheDir, targetPath, options, deps.BuildInputs())
 	if err != nil {
 		printCompileError(stderr, "build", err)
 		return 1
 	}
-	if strings.TrimSpace(res.Diagnostics) != "" {
-		fmt.Fprint(stderr, res.Diagnostics)
+	if strings.TrimSpace(compileResult.Diagnostics) != "" {
+		fmt.Fprint(stderr, compileResult.Diagnostics)
 	}
 
 	absTarget, _ := filepath.Abs(targetPath)
 	targetLabel := filepath.Base(absTarget)
-	if outPath == "" {
-		base := strings.TrimSuffix(targetLabel, ".java")
+	if outputPath == "" {
+		baseName := strings.TrimSuffix(targetLabel, ".java")
 		if manifest != nil && manifest.Name != "" {
-			base = manifest.Name
+			baseName = manifest.Name
 		}
-		outPath = base + ".jar"
+		outputPath = baseName + ".jar"
 	}
 
-	mainResDir := projectResourcesDir(targetPath, "main")
+	mainResourcesDir := projectResourcesDir(targetPath, "main")
 
 	packStart := time.Now()
-	if strings.HasSuffix(outPath, ".jar") {
+	if strings.HasSuffix(outputPath, ".jar") {
 		mainClass := explicitMain
 		if mainClass == "" {
-			if detected, err := selectMainClass(res.MainClasses, targetLabel, ""); err == nil {
+			if detected, err := selectMainClass(compileResult.MainClasses, targetLabel, ""); err == nil {
 				mainClass = detected
 			}
 		}
-		if err := writeFatJar(outPath, res.ClassesDir, mainResDir, deps.Classpaths(), mainClass); err != nil {
-			fmt.Fprintf(stderr, "ja build: write jar %s: %v\n", outPath, err)
+		if err := writeFatJar(outputPath, compileResult.ClassesDir, mainResourcesDir, deps.Classpaths(), mainClass); err != nil {
+			fmt.Fprintf(stderr, "ja build: write jar %s: %v\n", outputPath, err)
 			return 1
 		}
 	} else {
-		if err := copyClassesDir(res.ClassesDir, outPath); err != nil {
-			fmt.Fprintf(stderr, "ja build: write classes to %s: %v\n", outPath, err)
+		if err := copyClassesDir(compileResult.ClassesDir, outputPath); err != nil {
+			fmt.Fprintf(stderr, "ja build: write classes to %s: %v\n", outputPath, err)
 			return 1
 		}
-		if mainResDir != "" {
-			if err := copyClassesDir(mainResDir, outPath); err != nil {
-				fmt.Fprintf(stderr, "ja build: write resources to %s: %v\n", outPath, err)
+		if mainResourcesDir != "" {
+			if err := copyClassesDir(mainResourcesDir, outputPath); err != nil {
+				fmt.Fprintf(stderr, "ja build: write resources to %s: %v\n", outputPath, err)
 				return 1
 			}
 		}
 	}
-	packDur := time.Since(packStart)
+	packDuration := time.Since(packStart)
 
 	if showTiming {
 		if len(deps.AllEntries()) > 0 {
 			fmt.Fprintf(stderr, "ja: deps %s (%d), compile %s (%s), output %s, total %s\n",
-				formatDuration(depsDur),
+				formatDuration(depsDuration),
 				len(deps.AllEntries()),
-				formatDuration(res.Duration),
-				compileModeLabel(res),
-				formatDuration(packDur),
+				formatDuration(compileResult.Duration),
+				compileModeLabel(compileResult),
+				formatDuration(packDuration),
 				formatDuration(time.Since(totalStart)),
 			)
 		} else {
 			fmt.Fprintf(stderr, "ja: compile %s (%s), output %s, total %s\n",
-				formatDuration(res.Duration),
-				compileModeLabel(res),
-				formatDuration(packDur),
+				formatDuration(compileResult.Duration),
+				compileModeLabel(compileResult),
+				formatDuration(packDuration),
 				formatDuration(time.Since(totalStart)),
 			)
 		}
@@ -409,42 +409,42 @@ func cmdBuild(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdLint(args []string, stdout, stderr io.Writer) int {
-	reordered := reorderLintArgs(args)
-	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	reorderedArgs := reorderLintArgs(args)
+	flagSet := flag.NewFlagSet("lint", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 
-	var opts LintOptions
+	var options LintOptions
 	var asJSON bool
 	var strict bool
 	var showTiming bool
 
-	fs.StringVar(&opts.File, "file", "", "single .java file to lint")
-	fs.BoolVar(&asJSON, "json", false, "output diagnostics as JSON")
-	fs.BoolVar(&strict, "strict", false, "treat warn rules as blocking errors")
-	fs.StringVar(&opts.Release, "release", "", "target Java release")
-	fs.BoolVar(&opts.EnablePreview, "enable-preview", false, "enable preview features")
-	fs.BoolVar(&opts.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
-	fs.BoolVar(&showTiming, "timing", false, "print timings")
+	flagSet.StringVar(&options.File, "file", "", "single .java file to lint")
+	flagSet.BoolVar(&asJSON, "json", false, "output diagnostics as JSON")
+	flagSet.BoolVar(&strict, "strict", false, "treat warn rules as blocking errors")
+	flagSet.StringVar(&options.Release, "release", "", "target Java release")
+	flagSet.BoolVar(&options.EnablePreview, "enable-preview", false, "enable preview features")
+	flagSet.BoolVar(&options.NoDaemon, "no-daemon", false, "disable persistent compiler worker")
+	flagSet.BoolVar(&showTiming, "timing", false, "print timings")
 
-	if err := fs.Parse(reordered); err != nil {
+	if err := flagSet.Parse(reorderedArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
 
-	rest := fs.Args()
-	if len(rest) > 1 {
+	positionalArgs := flagSet.Args()
+	if len(positionalArgs) > 1 {
 		fmt.Fprintln(stderr, "ja lint: expected at most one directory or file")
 		return 2
 	}
 
 	projectDir := "."
-	if len(rest) == 1 {
-		if strings.HasSuffix(rest[0], ".java") && opts.File == "" {
-			opts.File = rest[0]
+	if len(positionalArgs) == 1 {
+		if strings.HasSuffix(positionalArgs[0], ".java") && options.File == "" {
+			options.File = positionalArgs[0]
 		} else {
-			projectDir = rest[0]
+			projectDir = positionalArgs[0]
 		}
 	}
 
@@ -459,50 +459,50 @@ func cmdLint(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	res, err := runLint(jdk, cacheDir, projectDir, opts)
+	lintResult, err := runLint(jdk, cacheDir, projectDir, options)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja lint: %v\n", err)
 		return 1
 	}
 
-	cwd, _ := os.Getwd()
+	workingDir, _ := os.Getwd()
 	if asJSON {
-		outDiags := make([]LintDiagnostic, len(res.Diagnostics))
-		for i, d := range res.Diagnostics {
-			d.File = displayLintPath(d.File, cwd)
-			outDiags[i] = d
+		outputDiagnostics := make([]LintDiagnostic, len(lintResult.Diagnostics))
+		for i, diagnostic := range lintResult.Diagnostics {
+			diagnostic.File = displayLintPath(diagnostic.File, workingDir)
+			outputDiagnostics[i] = diagnostic
 		}
-		encoded, err := json.MarshalIndent(outDiags, "", "  ")
+		encoded, err := json.MarshalIndent(outputDiagnostics, "", "  ")
 		if err != nil {
 			fmt.Fprintf(stderr, "ja lint: encode json: %v\n", err)
 			return 1
 		}
 		fmt.Fprintln(stdout, string(encoded))
 	} else {
-		for _, d := range res.Diagnostics {
-			path := displayLintPath(d.File, cwd)
-			if d.Column > 0 {
-				fmt.Fprintf(stdout, "%s:%d:%d %s [%s] %s\n", path, d.Line, d.Column, d.Severity, d.Rule, d.Message)
+		for _, diagnostic := range lintResult.Diagnostics {
+			displayPath := displayLintPath(diagnostic.File, workingDir)
+			if diagnostic.Column > 0 {
+				fmt.Fprintf(stdout, "%s:%d:%d %s [%s] %s\n", displayPath, diagnostic.Line, diagnostic.Column, diagnostic.Severity, diagnostic.Rule, diagnostic.Message)
 			} else {
-				fmt.Fprintf(stdout, "%s:%d %s [%s] %s\n", path, d.Line, d.Severity, d.Rule, d.Message)
+				fmt.Fprintf(stdout, "%s:%d %s [%s] %s\n", displayPath, diagnostic.Line, diagnostic.Severity, diagnostic.Rule, diagnostic.Message)
 			}
 		}
 	}
 
 	if showTiming {
 		mode := "direct"
-		if res.UsedWorker {
+		if lintResult.UsedWorker {
 			mode = "worker"
 		}
 		fmt.Fprintf(stderr, "ja: lint %s (%s, %d files, %d findings)\n",
-			formatDuration(res.Duration),
+			formatDuration(lintResult.Duration),
 			mode,
-			res.FileCount,
-			len(res.Diagnostics),
+			lintResult.FileCount,
+			len(lintResult.Diagnostics),
 		)
 	}
 
-	if hasBlockingLintFindings(res.Diagnostics, res.Manifest, strict) {
+	if hasBlockingLintFindings(lintResult.Diagnostics, lintResult.Manifest, strict) {
 		return 1
 	}
 	return 0
@@ -515,11 +515,11 @@ func reorderLintArgs(args []string) []string {
 		"-release":  true,
 		"--release": true,
 	}
-	var flags, pos []string
+	var flags, positional []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			pos = append(pos, args[i+1:]...)
+			positional = append(positional, args[i+1:]...)
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
@@ -529,35 +529,35 @@ func reorderLintArgs(args []string) []string {
 				flags = append(flags, args[i])
 			}
 		} else {
-			pos = append(pos, arg)
+			positional = append(positional, arg)
 		}
 	}
-	return append(flags, pos...)
+	return append(flags, positional...)
 }
 
 func cmdInit(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("init", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flagSet := flag.NewFlagSet("init", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 
 	var org string
-	var javaVer int
-	fs.StringVar(&org, "org", "", "organization identifier (e.g. com.xavi)")
-	fs.IntVar(&javaVer, "java", 0, "target Java major version")
+	var javaVersion int
+	flagSet.StringVar(&org, "org", "", "organization identifier (e.g. com.xavi)")
+	flagSet.IntVar(&javaVersion, "java", 0, "target Java major version")
 
-	if err := fs.Parse(args); err != nil {
+	if err := flagSet.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
 
-	cwd, err := os.Getwd()
+	workingDir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "ja init: %v\n", err)
 		return 1
 	}
 
-	if _, exists, err := loadManifest(cwd); err != nil {
+	if _, exists, err := loadManifest(workingDir); err != nil {
 		fmt.Fprintf(stderr, "ja init: %v\n", err)
 		return 1
 	} else if exists {
@@ -565,36 +565,36 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	name := filepath.Base(cwd)
-	if fs.NArg() == 1 {
-		name = fs.Arg(0)
-	} else if fs.NArg() > 1 {
+	name := filepath.Base(workingDir)
+	if flagSet.NArg() == 1 {
+		name = flagSet.Arg(0)
+	} else if flagSet.NArg() > 1 {
 		fmt.Fprintln(stderr, "ja init: expected at most one project name")
 		return 2
 	}
 
-	if javaVer == 0 {
+	if javaVersion == 0 {
 		cacheDir, _ := resolveCacheDir()
 		if jdk, err := detectJDK(cacheDir); err == nil && jdk.MajorVersion > 0 {
-			javaVer = jdk.MajorVersion
+			javaVersion = jdk.MajorVersion
 		} else {
-			javaVer = 21
+			javaVersion = 21
 		}
 	}
 
-	m := &Manifest{
+	manifest := &Manifest{
 		Org:  org,
 		Name: name,
-		Java: javaVer,
+		Java: javaVersion,
 		Main: "Main",
 	}
-	if err := saveManifest(cwd, m); err != nil {
+	if err := saveManifest(workingDir, manifest); err != nil {
 		fmt.Fprintf(stderr, "ja init: %v\n", err)
 		return 1
 	}
 
-	mainDir := filepath.Join(cwd, "src", "main")
-	testDir := filepath.Join(cwd, "src", "test")
+	mainDir := filepath.Join(workingDir, "src", "main")
+	testDir := filepath.Join(workingDir, "src", "test")
 	if err := os.MkdirAll(mainDir, 0o755); err != nil {
 		fmt.Fprintf(stderr, "ja init: %v\n", err)
 		return 1
@@ -613,23 +613,23 @@ func cmdInit(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	fmt.Fprintf(stdout, "initialized %s (java %d)\n", name, javaVer)
+	fmt.Fprintf(stdout, "initialized %s (java %d)\n", name, javaVersion)
 	return 0
 }
 
 func cmdAdd(args []string, stdout, stderr io.Writer) int {
-	reordered := reorderAddArgs(args)
-	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	reorderedArgs := reorderAddArgs(args)
+	flagSet := flag.NewFlagSet("add", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 
 	var alias string
 	var asProcessor bool
 	var asTest bool
-	fs.StringVar(&alias, "name", "", "local dependency alias name")
-	fs.BoolVar(&asProcessor, "processor", false, "add as a compile-time JSR-269 annotation processor")
-	fs.BoolVar(&asTest, "test", false, "add as a test-only source or JAR dependency")
+	flagSet.StringVar(&alias, "name", "", "local dependency alias name")
+	flagSet.BoolVar(&asProcessor, "processor", false, "add as a compile-time JSR-269 annotation processor")
+	flagSet.BoolVar(&asTest, "test", false, "add as a test-only source or JAR dependency")
 
-	if err := fs.Parse(reordered); err != nil {
+	if err := flagSet.Parse(reorderedArgs); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
@@ -639,18 +639,18 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ja add: cannot combine --processor and --test")
 		return 2
 	}
-	if fs.NArg() != 1 {
+	if flagSet.NArg() != 1 {
 		fmt.Fprintln(stderr, "ja add: expected a dependency spec (<path>, <repo>@<ref>, or <group>:<artifact>:<version>)")
 		return 2
 	}
-	spec := strings.TrimSpace(fs.Arg(0))
+	spec := strings.TrimSpace(flagSet.Arg(0))
 
-	cwd, err := os.Getwd()
+	workingDir, err := os.Getwd()
 	if err != nil {
 		fmt.Fprintf(stderr, "ja add: %v\n", err)
 		return 1
 	}
-	m, exists, err := loadManifest(cwd)
+	manifest, exists, err := loadManifest(workingDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja add: %v\n", err)
 		return 1
@@ -660,21 +660,21 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	origRaw, _ := os.ReadFile(filepath.Join(cwd, manifestFileName))
+	originalManifest, _ := os.ReadFile(filepath.Join(workingDir, manifestFileName))
 	restore := func() {
-		if len(origRaw) > 0 {
-			_ = writeFileAtomic(filepath.Join(cwd, manifestFileName), origRaw)
+		if len(originalManifest) > 0 {
+			_ = writeFileAtomic(filepath.Join(workingDir, manifestFileName), originalManifest)
 		}
 	}
 
-	var section, entryKey, entryVal, addedLabel string
+	var section, entryKey, entryValue, addedLabel string
 	switch {
 	case asProcessor:
-		if m.Processors == nil {
-			m.Processors = make(map[string]string)
+		if manifest.Processors == nil {
+			manifest.Processors = make(map[string]string)
 		}
-		if isLocalDepSpec(cwd, spec) {
-			localPath := resolveLocalPath(cwd, spec)
+		if isLocalDepSpec(workingDir, spec) {
+			localPath := resolveLocalPath(workingDir, spec)
 			if !strings.HasSuffix(localPath, ".jar") {
 				fmt.Fprintf(stderr, "ja add: local processor %s must be a .jar file\n", spec)
 				return 1
@@ -686,118 +686,118 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 			if alias == "" {
 				alias = strings.TrimSuffix(filepath.Base(localPath), ".jar")
 			}
-			m.Processors[alias] = spec
-			section, entryKey, entryVal = "processors", alias, spec
+			manifest.Processors[alias] = spec
+			section, entryKey, entryValue = "processors", alias, spec
 			addedLabel = "processor " + alias + " -> " + spec
 		} else {
-			coord, err := parseMavenCoord(spec)
+			mavenCoord, err := parseMavenCoord(spec)
 			if err != nil {
 				fmt.Fprintf(stderr, "ja add: %v\n", err)
 				return 1
 			}
-			if err := checkProcessorSupported(coord); err != nil {
+			if err := checkProcessorSupported(mavenCoord); err != nil {
 				fmt.Fprintf(stderr, "ja add: %v\n", err)
 				return 1
 			}
-			m.Processors[coord.GA()] = coord.Version
-			section, entryKey, entryVal = "processors", coord.GA(), coord.Version
-			addedLabel = "processor " + coord.String()
+			manifest.Processors[mavenCoord.GA()] = mavenCoord.Version
+			section, entryKey, entryValue = "processors", mavenCoord.GA(), mavenCoord.Version
+			addedLabel = "processor " + mavenCoord.String()
 		}
 
 	case asTest:
-		if m.Test.Dependencies == nil {
-			m.Test.Dependencies = make(map[string]string)
+		if manifest.Test.Dependencies == nil {
+			manifest.Test.Dependencies = make(map[string]string)
 		}
-		if isLocalDepSpec(cwd, spec) {
-			localPath := resolveLocalPath(cwd, spec)
+		if isLocalDepSpec(workingDir, spec) {
+			localPath := resolveLocalPath(workingDir, spec)
 			if _, err := os.Stat(localPath); err != nil {
 				fmt.Fprintf(stderr, "ja add: %v\n", err)
 				return 1
 			}
 			if alias == "" {
 				if isExistingDir(localPath) {
-					if sub, ok, _ := loadManifest(localPath); ok && sub.Name != "" {
-						alias = sub.Name
+					if subManifest, ok, _ := loadManifest(localPath); ok && subManifest.Name != "" {
+						alias = subManifest.Name
 					}
 				}
 				if alias == "" {
 					alias = strings.TrimSuffix(filepath.Base(localPath), ".jar")
 				}
 			}
-			m.Test.Dependencies[alias] = spec
-			section, entryKey, entryVal = "test.dependencies", alias, spec
+			manifest.Test.Dependencies[alias] = spec
+			section, entryKey, entryValue = "test.dependencies", alias, spec
 			addedLabel = "test " + alias + " -> " + spec
 		} else if looksLikeMavenSpec(spec) {
 			fmt.Fprintln(stderr, "ja add: --test Maven dependencies are not yet supported; pass a local folder, local .jar, or Git repo@ref")
 			return 1
 		} else {
-			gs, err := parseGitSpec(spec)
+			gitSpec, err := parseGitSpec(spec)
 			if err != nil {
 				fmt.Fprintf(stderr, "ja add: %v\n", err)
 				return 1
 			}
 			if alias == "" {
-				alias = strings.TrimSuffix(filepath.Base(normalizeGitRepoKey(gs.URL)), ".git")
+				alias = strings.TrimSuffix(filepath.Base(normalizeGitRepoKey(gitSpec.URL)), ".git")
 			}
-			m.Test.Dependencies[alias] = spec
-			section, entryKey, entryVal = "test.dependencies", alias, spec
+			manifest.Test.Dependencies[alias] = spec
+			section, entryKey, entryValue = "test.dependencies", alias, spec
 			addedLabel = "test " + alias + " -> " + spec
 		}
 
-	case isLocalDepSpec(cwd, spec):
-		localPath := resolveLocalPath(cwd, spec)
+	case isLocalDepSpec(workingDir, spec):
+		localPath := resolveLocalPath(workingDir, spec)
 		if _, err := os.Stat(localPath); err != nil {
 			fmt.Fprintf(stderr, "ja add: %v\n", err)
 			return 1
 		}
 		if alias == "" {
 			if isExistingDir(localPath) {
-				if sub, ok, _ := loadManifest(localPath); ok && sub.Name != "" {
-					alias = sub.Name
+				if subManifest, ok, _ := loadManifest(localPath); ok && subManifest.Name != "" {
+					alias = subManifest.Name
 				}
 			}
 			if alias == "" {
 				alias = strings.TrimSuffix(filepath.Base(localPath), ".jar")
 			}
 		}
-		if m.Dependencies == nil {
-			m.Dependencies = make(map[string]string)
+		if manifest.Dependencies == nil {
+			manifest.Dependencies = make(map[string]string)
 		}
-		m.Dependencies[alias] = spec
-		section, entryKey, entryVal = "dependencies", alias, spec
+		manifest.Dependencies[alias] = spec
+		section, entryKey, entryValue = "dependencies", alias, spec
 		addedLabel = alias + " -> " + spec
 
 	case looksLikeMavenSpec(spec):
-		coord, err := parseMavenCoord(spec)
+		mavenCoord, err := parseMavenCoord(spec)
 		if err != nil {
 			fmt.Fprintf(stderr, "ja add: %v\n", err)
 			return 1
 		}
-		if m.Maven == nil {
-			m.Maven = make(map[string]string)
+		if manifest.Maven == nil {
+			manifest.Maven = make(map[string]string)
 		}
-		m.Maven[coord.GA()] = coord.Version
-		section, entryKey, entryVal = "maven", coord.GA(), coord.Version
-		addedLabel = coord.String()
+		manifest.Maven[mavenCoord.GA()] = mavenCoord.Version
+		section, entryKey, entryValue = "maven", mavenCoord.GA(), mavenCoord.Version
+		addedLabel = mavenCoord.String()
 
 	default:
-		gs, err := parseGitSpec(spec)
+		gitSpec, err := parseGitSpec(spec)
 		if err != nil {
 			fmt.Fprintf(stderr, "ja add: %v\n", err)
 			return 1
 		}
 		if alias == "" {
-			alias = strings.TrimSuffix(filepath.Base(normalizeGitRepoKey(gs.URL)), ".git")
+			alias = strings.TrimSuffix(filepath.Base(normalizeGitRepoKey(gitSpec.URL)), ".git")
 		}
-		if m.Dependencies == nil {
-			m.Dependencies = make(map[string]string)
+		if manifest.Dependencies == nil {
+			manifest.Dependencies = make(map[string]string)
 		}
-		m.Dependencies[alias] = spec
-		section, entryKey, entryVal = "dependencies", alias, spec
+		manifest.Dependencies[alias] = spec
+		section, entryKey, entryValue = "dependencies", alias, spec
 		addedLabel = alias + " -> " + spec
 	}
 
-	if err := upsertManifestEntry(cwd, section, entryKey, entryVal); err != nil {
+	if err := upsertManifestEntry(workingDir, section, entryKey, entryValue); err != nil {
 		fmt.Fprintf(stderr, "ja add: %v\n", err)
 		return 1
 	}
@@ -815,11 +815,11 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	var opts CompileOptions
-	if m.Java > 0 {
-		opts.Release = strconv.Itoa(m.Java)
+	var options CompileOptions
+	if manifest.Java > 0 {
+		options.Release = strconv.Itoa(manifest.Java)
 	}
-	deps, err := resolveProjectDeps(jdk, cacheDir, cwd, m, opts, true)
+	deps, err := resolveProjectDeps(jdk, cacheDir, workingDir, manifest, options, true)
 	if err != nil {
 		restore()
 		fmt.Fprintf(stderr, "ja add: %v\n", err)
@@ -827,13 +827,13 @@ func cmdAdd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	allDeps := deps.AllEntries()
-	reflCount := 0
-	for _, e := range allDeps {
-		if e.UsesReflection {
-			reflCount++
+	reflectionCount := 0
+	for _, entry := range allDeps {
+		if entry.UsesReflection {
+			reflectionCount++
 		}
 	}
-	fmt.Fprintf(stdout, "added %s (%d resolved dependencies, %d using java.lang.reflect)\n", addedLabel, len(allDeps), reflCount)
+	fmt.Fprintf(stdout, "added %s (%d resolved dependencies, %d using java.lang.reflect)\n", addedLabel, len(allDeps), reflectionCount)
 	return 0
 }
 
@@ -848,11 +848,11 @@ func looksLikeMavenSpec(spec string) bool {
 }
 
 func reorderAddArgs(args []string) []string {
-	var flags, pos []string
+	var flags, positional []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
-			pos = append(pos, args[i+1:]...)
+			positional = append(positional, args[i+1:]...)
 			break
 		}
 		if strings.HasPrefix(arg, "-") && arg != "-" {
@@ -862,10 +862,10 @@ func reorderAddArgs(args []string) []string {
 				flags = append(flags, args[i])
 			}
 		} else {
-			pos = append(pos, arg)
+			positional = append(positional, arg)
 		}
 	}
-	return append(flags, pos...)
+	return append(flags, positional...)
 }
 
 func cmdSync(args []string, stdout, stderr io.Writer) int {
@@ -873,12 +873,12 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ja sync: expected at most one directory")
 		return 2
 	}
-	dir := "."
+	projectDir := "."
 	if len(args) == 1 {
-		dir = args[0]
+		projectDir = args[0]
 	}
 
-	m, exists, err := loadManifest(dir)
+	manifest, exists, err := loadManifest(projectDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja sync: %v\n", err)
 		return 1
@@ -899,57 +899,57 @@ func cmdSync(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	var opts CompileOptions
-	if m.Java > 0 {
-		opts.Release = strconv.Itoa(m.Java)
+	var options CompileOptions
+	if manifest.Java > 0 {
+		options.Release = strconv.Itoa(manifest.Java)
 	}
-	deps, err := resolveProjectDeps(jdk, cacheDir, dir, m, opts, true)
+	deps, err := resolveProjectDeps(jdk, cacheDir, projectDir, manifest, options, true)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja sync: %v\n", err)
 		return 1
 	}
 
 	allDeps := deps.AllEntries()
-	reflCount := 0
-	for _, e := range allDeps {
-		if e.UsesReflection {
-			reflCount++
+	reflectionCount := 0
+	for _, entry := range allDeps {
+		if entry.UsesReflection {
+			reflectionCount++
 		}
 	}
-	fmt.Fprintf(stdout, "synced %d dependencies (%d using java.lang.reflect)\n", len(allDeps), reflCount)
+	fmt.Fprintf(stdout, "synced %d dependencies (%d using java.lang.reflect)\n", len(allDeps), reflectionCount)
 	return 0
 }
 
 func cmdDeps(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("deps", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flagSet := flag.NewFlagSet("deps", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 	var asJSON bool
-	fs.BoolVar(&asJSON, "json", false, "output dependencies as JSON")
+	flagSet.BoolVar(&asJSON, "json", false, "output dependencies as JSON")
 
-	var flags, pos []string
+	var flags, positional []string
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") && arg != "-" {
 			flags = append(flags, arg)
 		} else {
-			pos = append(pos, arg)
+			positional = append(positional, arg)
 		}
 	}
-	if err := fs.Parse(append(flags, pos...)); err != nil {
+	if err := flagSet.Parse(append(flags, positional...)); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() > 1 {
+	if flagSet.NArg() > 1 {
 		fmt.Fprintln(stderr, "ja deps: expected at most one directory")
 		return 2
 	}
-	dir := "."
-	if fs.NArg() == 1 {
-		dir = fs.Arg(0)
+	projectDir := "."
+	if flagSet.NArg() == 1 {
+		projectDir = flagSet.Arg(0)
 	}
 
-	m, exists, err := loadManifest(dir)
+	manifest, exists, err := loadManifest(projectDir)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja deps: %v\n", err)
 		return 1
@@ -970,11 +970,11 @@ func cmdDeps(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	var opts CompileOptions
-	if m.Java > 0 {
-		opts.Release = strconv.Itoa(m.Java)
+	var options CompileOptions
+	if manifest.Java > 0 {
+		options.Release = strconv.Itoa(manifest.Java)
 	}
-	deps, err := resolveProjectDeps(jdk, cacheDir, dir, m, opts, false)
+	deps, err := resolveProjectDeps(jdk, cacheDir, projectDir, manifest, options, false)
 	if err != nil {
 		fmt.Fprintf(stderr, "ja deps: %v\n", err)
 		return 1
@@ -989,12 +989,12 @@ func cmdDeps(args []string, stdout, stderr io.Writer) int {
 			UsesReflection bool   `json:"uses_reflection"`
 		}
 		items := make([]depJSON, len(allDeps))
-		for i, e := range allDeps {
+		for i, entry := range allDeps {
 			items[i] = depJSON{
-				Kind:           e.Kind,
-				Name:           e.Name,
-				Spec:           e.Spec,
-				UsesReflection: e.UsesReflection,
+				Kind:           entry.Kind,
+				Name:           entry.Name,
+				Spec:           entry.Spec,
+				UsesReflection: entry.UsesReflection,
 			}
 		}
 		encoded, err := json.MarshalIndent(items, "", "  ")
@@ -1011,12 +1011,12 @@ func cmdDeps(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	for _, e := range allDeps {
-		refl := "no"
-		if e.UsesReflection {
-			refl = "yes"
+	for _, entry := range allDeps {
+		reflectionLabel := "no"
+		if entry.UsesReflection {
+			reflectionLabel = "yes"
 		}
-		fmt.Fprintf(stdout, "%-10s %-40s reflection=%-3s %s\n", e.Kind, e.Name, refl, e.Spec)
+		fmt.Fprintf(stdout, "%-10s %-40s reflection=%-3s %s\n", entry.Kind, entry.Name, reflectionLabel, entry.Spec)
 	}
 	return 0
 }
@@ -1040,21 +1040,21 @@ func cmdDaemon(args []string, stdout, stderr io.Writer) int {
 
 	switch args[0] {
 	case "status":
-		st := getDaemonStatus(jdk, cacheDir)
-		if st.Running {
-			fmt.Fprintf(stdout, "running (pid=%d, jdk=%s, socket=%s)\n", st.PID, st.JDKVersion, st.SocketPath)
+		status := getDaemonStatus(jdk, cacheDir)
+		if status.Running {
+			fmt.Fprintf(stdout, "running (pid=%d, jdk=%s, socket=%s)\n", status.PID, status.JDKVersion, status.SocketPath)
 		} else {
-			fmt.Fprintf(stdout, "stopped (jdk=%s, socket=%s)\n", st.JDKVersion, st.SocketPath)
+			fmt.Fprintf(stdout, "stopped (jdk=%s, socket=%s)\n", status.JDKVersion, status.SocketPath)
 		}
 		return 0
 	case "start":
-		sock, err := ensureDaemonRunning(jdk, cacheDir)
+		socketPath, err := ensureDaemonRunning(jdk, cacheDir)
 		if err != nil {
 			fmt.Fprintf(stderr, "ja daemon start: %v\n", err)
 			return 1
 		}
-		st := getDaemonStatus(jdk, cacheDir)
-		fmt.Fprintf(stdout, "started (pid=%d, jdk=%s, socket=%s)\n", st.PID, st.JDKVersion, sock)
+		status := getDaemonStatus(jdk, cacheDir)
+		fmt.Fprintf(stdout, "started (pid=%d, jdk=%s, socket=%s)\n", status.PID, status.JDKVersion, socketPath)
 		return 0
 	case "stop":
 		stopped, err := stopDaemon(jdk, cacheDir)
@@ -1075,17 +1075,17 @@ func cmdDaemon(args []string, stdout, stderr io.Writer) int {
 }
 
 func cmdClean(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("clean", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	flagSet := flag.NewFlagSet("clean", flag.ContinueOnError)
+	flagSet.SetOutput(stderr)
 	var cleanAll bool
-	fs.BoolVar(&cleanAll, "all", false, "also remove cached downloaded dependencies")
-	if err := fs.Parse(args); err != nil {
+	flagSet.BoolVar(&cleanAll, "all", false, "also remove cached downloaded dependencies")
+	if err := flagSet.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
 		}
 		return 2
 	}
-	if fs.NArg() != 0 {
+	if flagSet.NArg() != 0 {
 		fmt.Fprintln(stderr, "ja clean: unexpected arguments")
 		return 2
 	}
@@ -1097,13 +1097,13 @@ func cmdClean(args []string, stdout, stderr io.Writer) int {
 	if jdk, err := detectJDK(cacheDir); err == nil {
 		_, _ = stopDaemon(jdk, cacheDir)
 	}
-	subs := []string{"builds", "incremental", "worker", "tmp"}
+	subdirs := []string{"builds", "incremental", "worker", "tmp"}
 	if cleanAll {
-		subs = append(subs, "deps")
+		subdirs = append(subdirs, "deps")
 	}
-	for _, sub := range subs {
-		if err := os.RemoveAll(filepath.Join(cacheDir, sub)); err != nil {
-			fmt.Fprintf(stderr, "ja clean: remove %s: %v\n", sub, err)
+	for _, subdir := range subdirs {
+		if err := os.RemoveAll(filepath.Join(cacheDir, subdir)); err != nil {
+			fmt.Fprintf(stderr, "ja clean: remove %s: %v\n", subdir, err)
 			return 1
 		}
 	}
@@ -1132,15 +1132,15 @@ func execJava(javaBin string, args []string, stdin io.Reader, stdout, stderr io.
 		return 1, err
 	}
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	signalCh := make(chan os.Signal, 2)
+	signal.Notify(signalCh, syscall.SIGINT, syscall.SIGTERM)
 	done := make(chan struct{})
 	go func() {
 		for {
 			select {
-			case sig := <-sigCh:
+			case receivedSignal := <-signalCh:
 				if cmd.Process != nil {
-					_ = cmd.Process.Signal(sig)
+					_ = cmd.Process.Signal(receivedSignal)
 				}
 			case <-done:
 				return
@@ -1150,7 +1150,7 @@ func execJava(javaBin string, args []string, stdin io.Reader, stdout, stderr io.
 
 	err := cmd.Wait()
 	close(done)
-	signal.Stop(sigCh)
+	signal.Stop(signalCh)
 
 	if err == nil {
 		return 0, nil
@@ -1226,17 +1226,17 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 				commaProps[name] = make(map[string][]string)
 				commaSeen[name] = make(map[string]map[string]bool)
 			}
-			for _, kv := range parseJavaProperties(data) {
-				if commaSeen[name][kv.Key] == nil {
-					commaSeen[name][kv.Key] = make(map[string]bool)
+			for _, prop := range parseJavaProperties(data) {
+				if commaSeen[name][prop.Key] == nil {
+					commaSeen[name][prop.Key] = make(map[string]bool)
 				}
-				for _, part := range strings.Split(kv.Value, ",") {
-					val := strings.TrimSpace(part)
-					if val == "" || commaSeen[name][kv.Key][val] {
+				for _, part := range strings.Split(prop.Value, ",") {
+					value := strings.TrimSpace(part)
+					if value == "" || commaSeen[name][prop.Key][value] {
 						continue
 					}
-					commaSeen[name][kv.Key][val] = true
-					commaProps[name][kv.Key] = append(commaProps[name][kv.Key], val)
+					commaSeen[name][prop.Key][value] = true
+					commaProps[name][prop.Key] = append(commaProps[name][prop.Key], value)
 				}
 			}
 			return true
@@ -1245,9 +1245,9 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 			if plainProps[name] == nil {
 				plainProps[name] = make(map[string]string)
 			}
-			for _, kv := range parseJavaProperties(data) {
-				if _, exists := plainProps[name][kv.Key]; !exists {
-					plainProps[name][kv.Key] = kv.Value
+			for _, prop := range parseJavaProperties(data) {
+				if _, exists := plainProps[name][prop.Key]; !exists {
+					plainProps[name][prop.Key] = prop.Value
 				}
 			}
 			return true
@@ -1260,18 +1260,18 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 	}
 
 	addDir := func(dir string, isDep bool) error {
-		return filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				return walkErr
 			}
-			if d.IsDir() {
+			if entry.IsDir() {
 				return nil
 			}
-			rel, err := filepath.Rel(dir, path)
+			relPath, err := filepath.Rel(dir, path)
 			if err != nil {
 				return err
 			}
-			name := filepath.ToSlash(rel)
+			name := filepath.ToSlash(relPath)
 			if name == "" || strings.HasSuffix(name, "/") || isIgnoredJarEntry(name, isDep) {
 				return nil
 			}
@@ -1293,16 +1293,16 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 	}
 
 	scanDepJarMetadata := func(path string) error {
-		zr, err := zip.OpenReader(path)
+		zipReader, err := zip.OpenReader(path)
 		if err != nil {
 			return err
 		}
-		defer zr.Close()
-		for _, f := range zr.File {
-			if f.FileInfo().IsDir() {
+		defer zipReader.Close()
+		for _, zipFile := range zipReader.File {
+			if zipFile.FileInfo().IsDir() {
 				continue
 			}
-			name := filepath.ToSlash(strings.TrimPrefix(f.Name, "./"))
+			name := filepath.ToSlash(strings.TrimPrefix(zipFile.Name, "./"))
 			if name == "" || strings.HasSuffix(name, "/") || isIgnoredJarEntry(name, true) {
 				continue
 			}
@@ -1312,12 +1312,12 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 			if !isMergedMetadata(name) {
 				continue
 			}
-			rc, err := f.Open()
+			readCloser, err := zipFile.Open()
 			if err != nil {
 				return err
 			}
-			raw, err := io.ReadAll(rc)
-			_ = rc.Close()
+			raw, err := io.ReadAll(readCloser)
+			_ = readCloser.Close()
 			if err != nil {
 				return err
 			}
@@ -1336,18 +1336,18 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 	}
 
 	var depJars []string
-	for _, cp := range depClasspaths {
-		st, err := os.Stat(cp)
+	for _, classpath := range depClasspaths {
+		statInfo, err := os.Stat(classpath)
 		if err != nil {
 			return err
 		}
-		if st.IsDir() {
-			if err := addDir(cp, true); err != nil {
+		if statInfo.IsDir() {
+			if err := addDir(classpath, true); err != nil {
 				return err
 			}
-		} else if strings.HasSuffix(cp, ".jar") {
-			depJars = append(depJars, cp)
-			if err := scanDepJarMetadata(cp); err != nil {
+		} else if strings.HasSuffix(classpath, ".jar") {
+			depJars = append(depJars, classpath)
+			if err := scanDepJarMetadata(classpath); err != nil {
 				return err
 			}
 		}
@@ -1357,63 +1357,63 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 	for metaName, lines := range lineLists {
 		mergedMeta[metaName] = []byte(strings.Join(lines, "\n") + "\n")
 	}
-	for metaName, kvMap := range commaProps {
-		keys := make([]string, 0, len(kvMap))
-		for k := range kvMap {
-			keys = append(keys, k)
+	for metaName, propsMap := range commaProps {
+		keys := make([]string, 0, len(propsMap))
+		for key := range propsMap {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		var b strings.Builder
-		for _, k := range keys {
-			b.WriteString(k)
-			b.WriteByte('=')
-			b.WriteString(strings.Join(kvMap[k], ","))
-			b.WriteByte('\n')
+		var builder strings.Builder
+		for _, key := range keys {
+			builder.WriteString(key)
+			builder.WriteByte('=')
+			builder.WriteString(strings.Join(propsMap[key], ","))
+			builder.WriteByte('\n')
 		}
-		mergedMeta[metaName] = []byte(b.String())
+		mergedMeta[metaName] = []byte(builder.String())
 	}
-	for metaName, kvMap := range plainProps {
-		keys := make([]string, 0, len(kvMap))
-		for k := range kvMap {
-			keys = append(keys, k)
+	for metaName, propsMap := range plainProps {
+		keys := make([]string, 0, len(propsMap))
+		for key := range propsMap {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		var b strings.Builder
-		for _, k := range keys {
-			b.WriteString(k)
-			b.WriteByte('=')
-			b.WriteString(kvMap[k])
-			b.WriteByte('\n')
+		var builder strings.Builder
+		for _, key := range keys {
+			builder.WriteString(key)
+			builder.WriteByte('=')
+			builder.WriteString(propsMap[key])
+			builder.WriteByte('\n')
 		}
-		mergedMeta[metaName] = []byte(b.String())
+		mergedMeta[metaName] = []byte(builder.String())
 	}
 
-	tmpFile, err := os.CreateTemp(filepath.Dir(jarPath), ".ja-jar-*.tmp")
+	tempFile, err := os.CreateTemp(filepath.Dir(jarPath), ".ja-jar-*.tmp")
 	if err != nil {
 		return err
 	}
-	tmpPath := tmpFile.Name()
+	tempPath := tempFile.Name()
 	success := false
 	defer func() {
 		if !success {
-			_ = tmpFile.Close()
-			_ = os.Remove(tmpPath)
+			_ = tempFile.Close()
+			_ = os.Remove(tempPath)
 		}
 	}()
 
-	bw := bufio.NewWriterSize(tmpFile, 256*1024)
-	zw := zip.NewWriter(bw)
+	bufWriter := bufio.NewWriterSize(tempFile, 256*1024)
+	zipWriter := zip.NewWriter(bufWriter)
 	writtenDirs := make(map[string]bool)
 	writtenFiles := make(map[string]bool)
 
 	ensureParentDirs := func(entryName string) error {
-		for idx := 0; ; {
-			slash := strings.IndexByte(entryName[idx:], '/')
-			if slash < 0 {
+		for offset := 0; ; {
+			slashIndex := strings.IndexByte(entryName[offset:], '/')
+			if slashIndex < 0 {
 				return nil
 			}
-			dirName := entryName[:idx+slash+1]
-			idx += slash + 1
+			dirName := entryName[:offset+slashIndex+1]
+			offset += slashIndex + 1
 			if dirName == "/" || writtenDirs[dirName] {
 				continue
 			}
@@ -1423,7 +1423,7 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 				Method: zip.Store,
 			}
 			dirHeader.SetMode(0o755 | os.ModeDir)
-			if _, err := zw.CreateHeader(dirHeader); err != nil {
+			if _, err := zipWriter.CreateHeader(dirHeader); err != nil {
 				return err
 			}
 		}
@@ -1441,11 +1441,11 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 			Name:   name,
 			Method: zip.Store,
 		}
-		w, err := zw.CreateHeader(header)
+		entryWriter, err := zipWriter.CreateHeader(header)
 		if err != nil {
 			return err
 		}
-		_, err = w.Write(data)
+		_, err = entryWriter.Write(data)
 		return err
 	}
 
@@ -1476,16 +1476,16 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 
 	for _, depJar := range depJars {
 		err := func() error {
-			zr, err := zip.OpenReader(depJar)
+			zipReader, err := zip.OpenReader(depJar)
 			if err != nil {
 				return err
 			}
-			defer zr.Close()
-			for _, f := range zr.File {
-				if f.FileInfo().IsDir() {
+			defer zipReader.Close()
+			for _, zipFile := range zipReader.File {
+				if zipFile.FileInfo().IsDir() {
 					continue
 				}
-				name := filepath.ToSlash(strings.TrimPrefix(f.Name, "./"))
+				name := filepath.ToSlash(strings.TrimPrefix(zipFile.Name, "./"))
 				if name == "" || strings.HasSuffix(name, "/") || isIgnoredJarEntry(name, true) || isMergedMetadata(name) {
 					continue
 				}
@@ -1496,18 +1496,18 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 				if err := ensureParentDirs(name); err != nil {
 					return err
 				}
-				if f.Name == name {
-					if err := zw.Copy(f); err != nil {
+				if zipFile.Name == name {
+					if err := zipWriter.Copy(zipFile); err != nil {
 						return err
 					}
 					continue
 				}
-				rc, err := f.Open()
+				readCloser, err := zipFile.Open()
 				if err != nil {
 					return err
 				}
-				raw, err := io.ReadAll(rc)
-				_ = rc.Close()
+				raw, err := io.ReadAll(readCloser)
+				_ = readCloser.Close()
 				if err != nil {
 					return err
 				}
@@ -1515,11 +1515,11 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 					Name:   name,
 					Method: zip.Deflate,
 				}
-				w, err := zw.CreateHeader(header)
+				entryWriter, err := zipWriter.CreateHeader(header)
 				if err != nil {
 					return err
 				}
-				if _, err := w.Write(raw); err != nil {
+				if _, err := entryWriter.Write(raw); err != nil {
 					return err
 				}
 			}
@@ -1541,16 +1541,16 @@ func writeFatJar(jarPath, classesDir, resourcesDir string, depClasspaths []strin
 		}
 	}
 
-	if err := zw.Close(); err != nil {
+	if err := zipWriter.Close(); err != nil {
 		return err
 	}
-	if err := bw.Flush(); err != nil {
+	if err := bufWriter.Flush(); err != nil {
 		return err
 	}
-	if err := tmpFile.Close(); err != nil {
+	if err := tempFile.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, jarPath); err != nil {
+	if err := os.Rename(tempPath, jarPath); err != nil {
 		return err
 	}
 	success = true
@@ -1585,8 +1585,8 @@ type propEntry struct {
 
 func parseJavaProperties(data []byte) []propEntry {
 	rawLines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	var logical []string
-	var cur strings.Builder
+	var logicalLines []string
+	var currentLine strings.Builder
 	continuing := false
 	for _, line := range rawLines {
 		if continuing {
@@ -1599,53 +1599,53 @@ func parseJavaProperties(data []byte) []propEntry {
 			line = trimmed
 		}
 		if hasTrailingOddBackslashes(line) {
-			cur.WriteString(line[:len(line)-1])
+			currentLine.WriteString(line[:len(line)-1])
 			continuing = true
 			continue
 		}
-		cur.WriteString(line)
-		logical = append(logical, cur.String())
-		cur.Reset()
+		currentLine.WriteString(line)
+		logicalLines = append(logicalLines, currentLine.String())
+		currentLine.Reset()
 		continuing = false
 	}
-	if cur.Len() > 0 {
-		logical = append(logical, cur.String())
+	if currentLine.Len() > 0 {
+		logicalLines = append(logicalLines, currentLine.String())
 	}
 
-	entries := make([]propEntry, 0, len(logical))
-	for _, line := range logical {
-		sep := findPropSeparator(line)
-		if sep < 0 {
-			k := strings.TrimSpace(line)
-			if k != "" {
-				entries = append(entries, propEntry{Key: k})
+	entries := make([]propEntry, 0, len(logicalLines))
+	for _, line := range logicalLines {
+		separatorIndex := findPropSeparator(line)
+		if separatorIndex < 0 {
+			key := strings.TrimSpace(line)
+			if key != "" {
+				entries = append(entries, propEntry{Key: key})
 			}
 			continue
 		}
-		k := strings.TrimSpace(line[:sep])
-		v := strings.TrimSpace(line[sep+1:])
-		if k != "" {
-			entries = append(entries, propEntry{Key: k, Value: v})
+		key := strings.TrimSpace(line[:separatorIndex])
+		value := strings.TrimSpace(line[separatorIndex+1:])
+		if key != "" {
+			entries = append(entries, propEntry{Key: key, Value: value})
 		}
 	}
 	return entries
 }
 
-func hasTrailingOddBackslashes(s string) bool {
+func hasTrailingOddBackslashes(line string) bool {
 	count := 0
-	for i := len(s) - 1; i >= 0 && s[i] == '\\'; i-- {
+	for i := len(line) - 1; i >= 0 && line[i] == '\\'; i-- {
 		count++
 	}
 	return count%2 == 1
 }
 
-func findPropSeparator(s string) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' {
+func findPropSeparator(line string) int {
+	for i := 0; i < len(line); i++ {
+		if line[i] == '\\' {
 			i++
 			continue
 		}
-		if s[i] == '=' || s[i] == ':' {
+		if line[i] == '=' || line[i] == ':' {
 			return i
 		}
 	}
@@ -1673,22 +1673,22 @@ func formatManifestAttr(key, value string) string {
 	if len(line) <= 72 {
 		return line + "\r\n"
 	}
-	var b strings.Builder
-	b.WriteString(line[:72])
-	b.WriteString("\r\n")
-	rest := line[72:]
-	for len(rest) > 71 {
-		b.WriteByte(' ')
-		b.WriteString(rest[:71])
-		b.WriteString("\r\n")
-		rest = rest[71:]
+	var builder strings.Builder
+	builder.WriteString(line[:72])
+	builder.WriteString("\r\n")
+	remaining := line[72:]
+	for len(remaining) > 71 {
+		builder.WriteByte(' ')
+		builder.WriteString(remaining[:71])
+		builder.WriteString("\r\n")
+		remaining = remaining[71:]
 	}
-	if len(rest) > 0 {
-		b.WriteByte(' ')
-		b.WriteString(rest)
-		b.WriteString("\r\n")
+	if len(remaining) > 0 {
+		builder.WriteByte(' ')
+		builder.WriteString(remaining)
+		builder.WriteString("\r\n")
 	}
-	return b.String()
+	return builder.String()
 }
 
 func copyClassesDir(srcDir, dstDir string) error {
@@ -1700,19 +1700,19 @@ func copyClassesDir(srcDir, dstDir string) error {
 		dst string
 	}
 	var jobs []copyJob
-	err := filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(srcDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		rel, err := filepath.Rel(srcDir, path)
+		relPath, err := filepath.Rel(srcDir, path)
 		if err != nil {
 			return err
 		}
-		if rel == "." {
+		if relPath == "." {
 			return nil
 		}
-		target := filepath.Join(dstDir, rel)
-		if d.IsDir() {
+		target := filepath.Join(dstDir, relPath)
+		if entry.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
 		jobs = append(jobs, copyJob{src: path, dst: target})
@@ -1726,71 +1726,71 @@ func copyClassesDir(srcDir, dstDir string) error {
 	if len(jobs) < workers {
 		workers = len(jobs)
 	}
-	ch := make(chan copyJob, len(jobs))
-	for _, j := range jobs {
-		ch <- j
+	jobsCh := make(chan copyJob, len(jobs))
+	for _, job := range jobs {
+		jobsCh <- job
 	}
-	close(ch)
+	close(jobsCh)
 
 	var (
-		wg       sync.WaitGroup
-		errMu    sync.Mutex
-		firstErr error
+		waitGroup sync.WaitGroup
+		errMutex  sync.Mutex
+		firstErr  error
 	)
 	for i := 0; i < workers; i++ {
-		wg.Add(1)
+		waitGroup.Add(1)
 		go func() {
-			defer wg.Done()
-			for j := range ch {
-				errMu.Lock()
+			defer waitGroup.Done()
+			for job := range jobsCh {
+				errMutex.Lock()
 				failed := firstErr != nil
-				errMu.Unlock()
+				errMutex.Unlock()
 				if failed {
 					return
 				}
-				if err := copySingleFile(j.src, j.dst); err != nil {
-					errMu.Lock()
+				if err := copySingleFile(job.src, job.dst); err != nil {
+					errMutex.Lock()
 					if firstErr == nil {
 						firstErr = err
 					}
-					errMu.Unlock()
+					errMutex.Unlock()
 					return
 				}
 			}
 		}()
 	}
-	wg.Wait()
+	waitGroup.Wait()
 	return firstErr
 }
 
-func printCompileError(stderr io.Writer, subcmd string, err error) {
-	var ce *CompileError
-	if errors.As(err, &ce) {
-		fmt.Fprintln(stderr, ce.Error())
+func printCompileError(stderr io.Writer, subcommand string, err error) {
+	var compileErr *CompileError
+	if errors.As(err, &compileErr) {
+		fmt.Fprintln(stderr, compileErr.Error())
 		return
 	}
-	fmt.Fprintf(stderr, "ja %s: %v\n", subcmd, err)
+	fmt.Fprintf(stderr, "ja %s: %v\n", subcommand, err)
 }
 
-func compileModeLabel(res CompileResult) string {
+func compileModeLabel(result CompileResult) string {
 	mode := "direct"
-	if res.CacheHit {
+	if result.CacheHit {
 		mode = "cached"
-	} else if res.UsedWorker {
+	} else if result.UsedWorker {
 		mode = "worker"
 	}
-	if res.Incremental && res.FileCount > 1 {
-		return fmt.Sprintf("%s-inc, %d/%d files", mode, res.CompiledFiles, res.FileCount)
+	if result.Incremental && result.FileCount > 1 {
+		return fmt.Sprintf("%s-inc, %d/%d files", mode, result.CompiledFiles, result.FileCount)
 	}
-	if res.FileCount > 1 {
-		return fmt.Sprintf("%s, %d files", mode, res.FileCount)
+	if result.FileCount > 1 {
+		return fmt.Sprintf("%s, %d files", mode, result.FileCount)
 	}
 	return mode
 }
 
-func formatDuration(d time.Duration) string {
-	if d < time.Millisecond {
-		return fmt.Sprintf("%.2fms", float64(d.Microseconds())/1000.0)
+func formatDuration(duration time.Duration) string {
+	if duration < time.Millisecond {
+		return fmt.Sprintf("%.2fms", float64(duration.Microseconds())/1000.0)
 	}
-	return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000.0)
+	return fmt.Sprintf("%.1fms", float64(duration.Microseconds())/1000.0)
 }

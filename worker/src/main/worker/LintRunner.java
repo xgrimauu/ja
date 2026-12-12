@@ -37,96 +37,96 @@ public final class LintRunner {
             List<String> enabledRules,
             List<String> files) {
         DiagnosticCollector<JavaFileObject> collector = new DiagnosticCollector<>();
-        List<LintDiagnostic> out = new ArrayList<>();
+        List<LintDiagnostic> diagnostics = new ArrayList<>();
         boolean compileError = false;
 
-        try (StandardJavaFileManager fm = compiler.getStandardFileManager(collector, Locale.ROOT, StandardCharsets.UTF_8)) {
-            Iterable<? extends JavaFileObject> units = fm.getJavaFileObjectsFromStrings(files);
-            JavaCompiler.CompilationTask rawTask = compiler.getTask(null, fm, collector, options, null, units);
+        try (StandardJavaFileManager fileManager = compiler.getStandardFileManager(collector, Locale.ROOT, StandardCharsets.UTF_8)) {
+            Iterable<? extends JavaFileObject> fileObjects = fileManager.getJavaFileObjectsFromStrings(files);
+            JavaCompiler.CompilationTask rawTask = compiler.getTask(null, fileManager, collector, options, null, fileObjects);
             JavacTask task = (JavacTask) rawTask;
 
-            Iterable<? extends CompilationUnitTree> parsed = task.parse();
+            Iterable<? extends CompilationUnitTree> parsedUnits = task.parse();
             boolean hasParseErrors = hasErrors(collector);
             if (!hasParseErrors) {
                 task.analyze();
             }
 
             compileError = hasErrors(collector);
-            for (Diagnostic<? extends JavaFileObject> d : collector.getDiagnostics()) {
-                LintDiagnostic converted = convertDiagnostic(d);
+            for (Diagnostic<? extends JavaFileObject> javacDiagnostic : collector.getDiagnostics()) {
+                LintDiagnostic converted = convertDiagnostic(javacDiagnostic);
                 if (converted != null) {
-                    out.add(converted);
+                    diagnostics.add(converted);
                 }
             }
 
             if (!hasParseErrors && !enabledRules.isEmpty()) {
-                List<LintRule> active = selectRules(enabledRules);
-                if (!active.isEmpty()) {
+                List<LintRule> activeRules = selectRules(enabledRules);
+                if (!activeRules.isEmpty()) {
                     Trees trees = Trees.instance(task);
                     DocTrees docTrees = DocTrees.instance(task);
-                    for (CompilationUnitTree unit : parsed) {
-                        String filePath = resolveSourcePath(unit.getSourceFile());
-                        for (LintRule rule : active) {
-                            rule.check(unit, filePath, trees, docTrees, out);
+                    for (CompilationUnitTree compilationUnit : parsedUnits) {
+                        String filePath = resolveSourcePath(compilationUnit.getSourceFile());
+                        for (LintRule rule : activeRules) {
+                            rule.check(compilationUnit, filePath, trees, docTrees, diagnostics);
                         }
                     }
                 }
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException exception) {
             compileError = true;
-            String msg = e.getMessage() != null && !e.getMessage().isBlank() ? e.getMessage() : e.toString();
-            out.add(new LintDiagnostic("", 0, 0, "error", "compile", msg));
+            String message = exception.getMessage() != null && !exception.getMessage().isBlank() ? exception.getMessage() : exception.toString();
+            diagnostics.add(new LintDiagnostic("", 0, 0, "error", "compile", message));
         }
 
-        return new Result(!compileError, out);
+        return new Result(!compileError, diagnostics);
     }
 
     private static List<LintRule> selectRules(List<String> enabledNames) {
-        Set<String> wanted = new HashSet<>(enabledNames);
-        List<LintRule> active = new ArrayList<>();
+        Set<String> enabledSet = new HashSet<>(enabledNames);
+        List<LintRule> selectedRules = new ArrayList<>();
         for (LintRule rule : ALL_RULES) {
-            if (wanted.contains(rule.name())) {
-                active.add(rule);
+            if (enabledSet.contains(rule.name())) {
+                selectedRules.add(rule);
             }
         }
-        return active;
+        return selectedRules;
     }
 
     private static boolean hasErrors(DiagnosticCollector<JavaFileObject> collector) {
-        for (Diagnostic<? extends JavaFileObject> d : collector.getDiagnostics()) {
-            if (d.getKind() == Diagnostic.Kind.ERROR) {
+        for (Diagnostic<? extends JavaFileObject> diagnostic : collector.getDiagnostics()) {
+            if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
                 return true;
             }
         }
         return false;
     }
 
-    private static LintDiagnostic convertDiagnostic(Diagnostic<? extends JavaFileObject> d) {
+    private static LintDiagnostic convertDiagnostic(Diagnostic<? extends JavaFileObject> diagnostic) {
         String severity;
-        if (d.getKind() == Diagnostic.Kind.ERROR) {
+        if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
             severity = "error";
-        } else if (d.getKind() == Diagnostic.Kind.WARNING || d.getKind() == Diagnostic.Kind.MANDATORY_WARNING) {
+        } else if (diagnostic.getKind() == Diagnostic.Kind.WARNING || diagnostic.getKind() == Diagnostic.Kind.MANDATORY_WARNING) {
             severity = "warning";
         } else {
             return null;
         }
 
-        String filePath = resolveSourcePath(d.getSource());
-        int line = d.getLineNumber() > 0 ? (int) d.getLineNumber() : 0;
-        int col = d.getColumnNumber() > 0 ? (int) d.getColumnNumber() : 0;
+        String filePath = resolveSourcePath(diagnostic.getSource());
+        int line = diagnostic.getLineNumber() > 0 ? (int) diagnostic.getLineNumber() : 0;
+        int column = diagnostic.getColumnNumber() > 0 ? (int) diagnostic.getColumnNumber() : 0;
 
-        String rawMsg = d.getMessage(Locale.ROOT);
-        if (rawMsg == null) {
-            rawMsg = "";
+        String rawMessage = diagnostic.getMessage(Locale.ROOT);
+        if (rawMessage == null) {
+            rawMessage = "";
         }
-        int newline = rawMsg.indexOf('\n');
-        String firstLine = (newline >= 0 ? rawMsg.substring(0, newline) : rawMsg).trim();
+        int newlineIndex = rawMessage.indexOf('\n');
+        String firstLine = (newlineIndex >= 0 ? rawMessage.substring(0, newlineIndex) : rawMessage).trim();
 
         String rule;
         if ("error".equals(severity)) {
             rule = "compile";
         } else {
-            rule = extractWarningCategory(d.toString(), firstLine);
+            rule = extractWarningCategory(diagnostic.toString(), firstLine);
         }
 
         String bracketPrefix = "[" + rule + "] ";
@@ -134,7 +134,7 @@ public final class LintRunner {
             firstLine = firstLine.substring(bracketPrefix.length()).trim();
         }
 
-        return new LintDiagnostic(filePath, line, col, severity, rule, firstLine);
+        return new LintDiagnostic(filePath, line, column, severity, rule, firstLine);
     }
 
     private static String extractWarningCategory(String formatted, String messageFirstLine) {
@@ -143,10 +143,10 @@ public final class LintRunner {
             return fromMessage;
         }
         if (formatted != null) {
-            int warnIdx = formatted.indexOf("warning:");
-            if (warnIdx >= 0) {
-                String rest = formatted.substring(warnIdx + "warning:".length()).trim();
-                String fromFormatted = parseBracketRule(rest);
+            int warningIndex = formatted.indexOf("warning:");
+            if (warningIndex >= 0) {
+                String remaining = formatted.substring(warningIndex + "warning:".length()).trim();
+                String fromFormatted = parseBracketRule(remaining);
                 if (fromFormatted != null) {
                     return fromFormatted;
                 }
@@ -159,14 +159,14 @@ public final class LintRunner {
         if (text == null || !text.startsWith("[")) {
             return null;
         }
-        int close = text.indexOf(']');
-        if (close <= 1) {
+        int closeBracketIndex = text.indexOf(']');
+        if (closeBracketIndex <= 1) {
             return null;
         }
-        String candidate = text.substring(1, close).trim();
+        String candidate = text.substring(1, closeBracketIndex).trim();
         for (int i = 0; i < candidate.length(); i++) {
-            char c = candidate.charAt(i);
-            if (!Character.isLetterOrDigit(c) && c != '-' && c != '_') {
+            char character = candidate.charAt(i);
+            if (!Character.isLetterOrDigit(character) && character != '-' && character != '_') {
                 return null;
             }
         }

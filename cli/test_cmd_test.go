@@ -26,10 +26,10 @@ type testJSONReport struct {
 
 func TestCLITestOnlyReadsSrcTest(t *testing.T) {
 	cacheDir := t.TempDir()
-	projDir := t.TempDir()
+	projectDir := t.TempDir()
 
-	writeJavaFile(t, projDir, "ja.toml", "name = \"only-src-test\"\njava = 21\n")
-	writeJavaFile(t, projDir, "src/main/App.java", `package app;
+	writeJavaFile(t, projectDir, "ja.toml", "name = \"only-src-test\"\njava = 21\n")
+	writeJavaFile(t, projectDir, "src/main/App.java", `package app;
 
 public class App {
     public static int add(int a, int b) {
@@ -41,7 +41,7 @@ public class App {
     }
 }
 `)
-	writeJavaFile(t, projDir, "src/test/AppTest.java", `package app;
+	writeJavaFile(t, projectDir, "src/test/AppTest.java", `package app;
 
 class AppTest {
     void testAdd() {
@@ -50,26 +50,26 @@ class AppTest {
 }
 `)
 
-	code, out, errOut := execCLI(t, cacheDir, "", "test", projDir)
-	if code != 0 {
-		t.Fatalf("expected exit 0, got %d\nstdout=%s\nstderr=%s", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", projectDir)
+	if exitCode != 0 {
+		t.Fatalf("expected exit 0, got %d\nstdout=%s\nstderr=%s", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(out, "PASS app.AppTest#testAdd") {
-		t.Fatalf("expected AppTest#testAdd pass, got:\n%s", out)
+	if !strings.Contains(stdout, "PASS app.AppTest#testAdd") {
+		t.Fatalf("expected AppTest#testAdd pass, got:\n%s", stdout)
 	}
-	if strings.Contains(out, "testInMainMustNeverRun") {
-		t.Fatalf("src/main test method must not run, got:\n%s", out)
+	if strings.Contains(stdout, "testInMainMustNeverRun") {
+		t.Fatalf("src/main test method must not run, got:\n%s", stdout)
 	}
-	if !strings.Contains(out, "1 passed, 0 failed") {
-		t.Fatalf("expected 1 passed summary, got:\n%s", out)
+	if !strings.Contains(stdout, "1 passed, 0 failed") {
+		t.Fatalf("expected 1 passed summary, got:\n%s", stdout)
 	}
 }
 
 func TestCLITestPackagePrivateStaticInstanceIsolationAndUnnamedPackage(t *testing.T) {
 	cacheDir := t.TempDir()
-	projDir := t.TempDir()
+	projectDir := t.TempDir()
 
-	writeJavaFile(t, projDir, "src/main/calc/SecretAdder.java", `package calc;
+	writeJavaFile(t, projectDir, "src/main/calc/SecretAdder.java", `package calc;
 
 class SecretAdder {
     static int doubleIt(int x) {
@@ -77,7 +77,7 @@ class SecretAdder {
     }
 }
 `)
-	writeJavaFile(t, projDir, "src/test/calc/SecretAdderTest.java", `package calc;
+	writeJavaFile(t, projectDir, "src/test/calc/SecretAdderTest.java", `package calc;
 
 import java.io.IOException;
 
@@ -101,7 +101,7 @@ class SecretAdderTest {
 }
 `)
 	// Unnamed package class literally named TestCase checks there is no collision with runner inner types.
-	writeJavaFile(t, projDir, "src/test/TestCase.java", `class TestCase {
+	writeJavaFile(t, projectDir, "src/test/TestCase.java", `class TestCase {
     void testUnnamedPackageAndAssertionsEnabled() {
         boolean ea = false;
         assert (ea = true);
@@ -112,28 +112,28 @@ class SecretAdderTest {
 }
 `)
 
-	code, out, errOut := execCLI(t, cacheDir, "", "test", projDir)
-	if code != 0 {
-		t.Fatalf("expected exit 0, got %d\nstdout=%s\nstderr=%s", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", projectDir)
+	if exitCode != 0 {
+		t.Fatalf("expected exit 0, got %d\nstdout=%s\nstderr=%s", exitCode, stdout, stderr)
 	}
-	for _, want := range []string{
+	for _, expected := range []string{
 		"PASS TestCase#testUnnamedPackageAndAssertionsEnabled",
 		"PASS calc.SecretAdderTest#testPackagePrivateMainAccess",
 		"PASS calc.SecretAdderTest#testInstanceIsolation",
 		"PASS calc.SecretAdderTest#testStaticMethod",
 		"4 passed, 0 failed",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in output:\n%s", want, out)
+		if !strings.Contains(stdout, expected) {
+			t.Fatalf("missing %q in output:\n%s", expected, stdout)
 		}
 	}
 }
 
 func TestCLITestFailuresContinueAndJSON(t *testing.T) {
 	cacheDir := t.TempDir()
-	projDir := t.TempDir()
+	projectDir := t.TempDir()
 
-	writeJavaFile(t, projDir, "src/test/MathTest.java", `package demo;
+	writeJavaFile(t, projectDir, "src/test/MathTest.java", `package demo;
 
 public class MathTest {
     public void testPassFirst() {
@@ -156,11 +156,11 @@ public class MathTest {
 `)
 
 	// Human-readable output continues through all tests and exits 1.
-	code, out, errOut := execCLI(t, cacheDir, "", "test", projDir)
-	if code != 1 {
-		t.Fatalf("expected exit 1, got %d\nstdout=%s\nstderr=%s", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", projectDir)
+	if exitCode != 1 {
+		t.Fatalf("expected exit 1, got %d\nstdout=%s\nstderr=%s", exitCode, stdout, stderr)
 	}
-	for _, want := range []string{
+	for _, expected := range []string{
 		"PASS demo.MathTest#testPassFirst",
 		"FAIL demo.MathTest#testAssertFails",
 		"java.lang.AssertionError: math is broken",
@@ -170,22 +170,22 @@ public class MathTest {
 		"PASS demo.MathTest#testPassLast",
 		"2 passed, 2 failed",
 	} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("missing %q in stdout:\n%s", want, out)
+		if !strings.Contains(stdout, expected) {
+			t.Fatalf("missing %q in stdout:\n%s", expected, stdout)
 		}
 	}
-	if strings.Contains(out, "__JaTestRunner") || strings.Contains(out, "__JaTestBridge") {
-		t.Fatalf("internal runner frames should be filtered from stack trace:\n%s", out)
+	if strings.Contains(stdout, "__JaTestRunner") || strings.Contains(stdout, "__JaTestBridge") {
+		t.Fatalf("internal runner frames should be filtered from stack trace:\n%s", stdout)
 	}
 
 	// JSON output remains valid even though testPassFirst writes to System.out.
-	code, jsonOut, errOut := execCLI(t, cacheDir, "", "test", projDir, "--json")
-	if code != 1 {
-		t.Fatalf("expected exit 1 for --json, got %d\nstdout=%s\nstderr=%s", code, jsonOut, errOut)
+	exitCode, jsonStdout, stderr := execCLI(t, cacheDir, "", "test", projectDir, "--json")
+	if exitCode != 1 {
+		t.Fatalf("expected exit 1 for --json, got %d\nstdout=%s\nstderr=%s", exitCode, jsonStdout, stderr)
 	}
 	var report testJSONReport
-	if err := json.Unmarshal([]byte(jsonOut), &report); err != nil {
-		t.Fatalf("invalid json output: %v\nraw=%s", err, jsonOut)
+	if err := json.Unmarshal([]byte(jsonStdout), &report); err != nil {
+		t.Fatalf("invalid json output: %v\nraw=%s", err, jsonStdout)
 	}
 	if report.Passed != 2 || report.Failed != 2 || len(report.Tests) != 4 {
 		t.Fatalf("unexpected summary: %+v", report)
@@ -196,16 +196,16 @@ public class MathTest {
 	if !strings.Contains(report.Tests[1].Error, "math is broken") {
 		t.Fatalf("unexpected error string: %q", report.Tests[1].Error)
 	}
-	if !strings.Contains(errOut, "noise that must not break json") {
-		t.Fatalf("expected redirected test stdout on stderr in --json mode, got stderr=%q", errOut)
+	if !strings.Contains(stderr, "noise that must not break json") {
+		t.Fatalf("expected redirected test stdout on stderr in --json mode, got stderr=%q", stderr)
 	}
 }
 
 func TestCLITestFilterCachingAndTiming(t *testing.T) {
 	cacheDir := t.TempDir()
-	projDir := t.TempDir()
+	projectDir := t.TempDir()
 
-	writeJavaFile(t, projDir, "src/main/Greet.java", `package demo;
+	writeJavaFile(t, projectDir, "src/main/Greet.java", `package demo;
 
 public class Greet {
     public static String hi(String who) {
@@ -213,7 +213,7 @@ public class Greet {
     }
 }
 `)
-	writeJavaFile(t, projDir, "src/test/GreetTest.java", `package demo;
+	writeJavaFile(t, projectDir, "src/test/GreetTest.java", `package demo;
 
 class GreetTest {
     void testAlpha() {
@@ -227,43 +227,43 @@ class GreetTest {
 `)
 
 	// First run compiles main, test, runner.
-	code, out, errOut := execCLI(t, cacheDir, "", "test", "--timing", projDir)
-	if code != 0 || !strings.Contains(out, "2 passed, 0 failed") {
-		t.Fatalf("initial run failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", "--timing", projectDir)
+	if exitCode != 0 || !strings.Contains(stdout, "2 passed, 0 failed") {
+		t.Fatalf("initial run failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(errOut, "ja: main ") || !strings.Contains(errOut, "test ") || !strings.Contains(errOut, "runner ") {
-		t.Fatalf("expected full timing breakdown, got %q", errOut)
+	if !strings.Contains(stderr, "ja: main ") || !strings.Contains(stderr, "test ") || !strings.Contains(stderr, "runner ") {
+		t.Fatalf("expected full timing breakdown, got %q", stderr)
 	}
 
 	// Filter by Class#method hits cache for main, test, and runner.
-	code, out, errOut = execCLI(t, cacheDir, "", "test", projDir, "--filter", "GreetTest#testAlpha", "--timing")
-	if code != 0 {
-		t.Fatalf("filtered run failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test", projectDir, "--filter", "GreetTest#testAlpha", "--timing")
+	if exitCode != 0 {
+		t.Fatalf("filtered run failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(out, "PASS demo.GreetTest#testAlpha") || strings.Contains(out, "testBeta") {
-		t.Fatalf("unexpected filtered output:\n%s", out)
+	if !strings.Contains(stdout, "PASS demo.GreetTest#testAlpha") || strings.Contains(stdout, "testBeta") {
+		t.Fatalf("unexpected filtered output:\n%s", stdout)
 	}
-	if !strings.Contains(out, "1 passed, 0 failed") {
-		t.Fatalf("expected 1 passed, got:\n%s", out)
+	if !strings.Contains(stdout, "1 passed, 0 failed") {
+		t.Fatalf("expected 1 passed, got:\n%s", stdout)
 	}
-	if strings.Count(errOut, "(cached") != 3 {
-		t.Fatalf("expected main, test, and runner to all be cached, got %q", errOut)
+	if strings.Count(stderr, "(cached") != 3 {
+		t.Fatalf("expected main, test, and runner to all be cached, got %q", stderr)
 	}
 
 	// Filter with dot separator also works.
-	code, out, errOut = execCLI(t, cacheDir, "", "test", "--filter", "GreetTest.testBeta", projDir)
-	if code != 0 || !strings.Contains(out, "PASS demo.GreetTest#testBeta") || strings.Contains(out, "testAlpha") {
-		t.Fatalf("dot filter failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test", "--filter", "GreetTest.testBeta", projectDir)
+	if exitCode != 0 || !strings.Contains(stdout, "PASS demo.GreetTest#testBeta") || strings.Contains(stdout, "testAlpha") {
+		t.Fatalf("dot filter failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 
 	// Non-matching filter fails with exit 1 so typos are caught.
-	code, _, errOut = execCLI(t, cacheDir, "", "test", "--filter", "DoesNotExist", projDir)
-	if code != 1 || !strings.Contains(errOut, "no tests matched filter") {
-		t.Fatalf("expected exit 1 on empty filter match, got code=%d err=%q", code, errOut)
+	exitCode, _, stderr = execCLI(t, cacheDir, "", "test", "--filter", "DoesNotExist", projectDir)
+	if exitCode != 1 || !strings.Contains(stderr, "no tests matched filter") {
+		t.Fatalf("expected exit 1 on empty filter match, got code=%d err=%q", exitCode, stderr)
 	}
 
 	// Editing only a test body hits cache for main AND runner, recompiling only test.
-	writeJavaFile(t, projDir, "src/test/GreetTest.java", `package demo;
+	writeJavaFile(t, projectDir, "src/test/GreetTest.java", `package demo;
 
 class GreetTest {
     void testAlpha() {
@@ -275,19 +275,19 @@ class GreetTest {
     }
 }
 `)
-	code, out, errOut = execCLI(t, cacheDir, "", "test", "--timing", projDir)
-	if code != 0 || !strings.Contains(out, "2 passed, 0 failed") {
-		t.Fatalf("edited test run failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test", "--timing", projectDir)
+	if exitCode != 0 || !strings.Contains(stdout, "2 passed, 0 failed") {
+		t.Fatalf("edited test run failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(errOut, "main ") || !strings.Contains(errOut, "(cached), test ") {
-		t.Fatalf("expected main cached and test recompiled, got %q", errOut)
+	if !strings.Contains(stderr, "main ") || !strings.Contains(stderr, "(cached), test ") {
+		t.Fatalf("expected main cached and test recompiled, got %q", stderr)
 	}
-	if !strings.Contains(errOut, "runner ") || !strings.Contains(errOut, "2 files), run ") || strings.Count(errOut, "(cached") != 2 {
-		t.Fatalf("expected main and runner cached while test recompiled, got %q", errOut)
+	if !strings.Contains(stderr, "runner ") || !strings.Contains(stderr, "2 files), run ") || strings.Count(stderr, "(cached") != 2 {
+		t.Fatalf("expected main and runner cached while test recompiled, got %q", stderr)
 	}
 
 	// Editing src/main invalidates both main and test.
-	writeJavaFile(t, projDir, "src/main/Greet.java", `package demo;
+	writeJavaFile(t, projectDir, "src/main/Greet.java", `package demo;
 
 public class Greet {
     public static String hi(String who) {
@@ -295,9 +295,9 @@ public class Greet {
     }
 }
 `)
-	code, out, errOut = execCLI(t, cacheDir, "", "test", projDir)
-	if code != 1 || !strings.Contains(out, "0 passed, 2 failed") {
-		t.Fatalf("expected both tests to fail after src/main change: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test", projectDir)
+	if exitCode != 1 || !strings.Contains(stdout, "0 passed, 2 failed") {
+		t.Fatalf("expected both tests to fail after src/main change: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -311,18 +311,18 @@ func TestCLITestNoTestsAndTestOnlyProject(t *testing.T) {
 }
 `)
 
-	code, out, errOut := execCLI(t, cacheDir, "", "test", noTestsDir)
-	if code != 0 || !strings.Contains(out, "no tests found in src/test") {
-		t.Fatalf("expected clean no-tests message, code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", noTestsDir)
+	if exitCode != 0 || !strings.Contains(stdout, "no tests found in src/test") {
+		t.Fatalf("expected clean no-tests message, code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 
-	code, jsonOut, errOut := execCLI(t, cacheDir, "", "test", "--json", noTestsDir)
-	if code != 0 {
-		t.Fatalf("expected exit 0 for --json with no tests, code=%d err=%q", code, errOut)
+	exitCode, jsonStdout, stderr := execCLI(t, cacheDir, "", "test", "--json", noTestsDir)
+	if exitCode != 0 {
+		t.Fatalf("expected exit 0 for --json with no tests, code=%d err=%q", exitCode, stderr)
 	}
 	var emptyReport testJSONReport
-	if err := json.Unmarshal([]byte(jsonOut), &emptyReport); err != nil {
-		t.Fatalf("invalid empty json: %v\nraw=%s", err, jsonOut)
+	if err := json.Unmarshal([]byte(jsonStdout), &emptyReport); err != nil {
+		t.Fatalf("invalid empty json: %v\nraw=%s", err, jsonStdout)
 	}
 	if emptyReport.Passed != 0 || emptyReport.Failed != 0 || len(emptyReport.Tests) != 0 {
 		t.Fatalf("unexpected empty report: %+v", emptyReport)
@@ -336,9 +336,9 @@ func TestCLITestNoTestsAndTestOnlyProject(t *testing.T) {
     }
 }
 `)
-	code, out, errOut = execCLI(t, cacheDir, "", "test", testOnlyDir)
-	if code != 0 || !strings.Contains(out, "PASS StandaloneTest#testStandalone") || !strings.Contains(out, "1 passed, 0 failed") {
-		t.Fatalf("test-only project failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test", testOnlyDir)
+	if exitCode != 0 || !strings.Contains(stdout, "PASS StandaloneTest#testStandalone") || !strings.Contains(stdout, "1 passed, 0 failed") {
+		t.Fatalf("test-only project failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -381,12 +381,12 @@ class BannerTest {
 }
 `)
 
-	code, out, errOut := execCLI(t, cacheDir, "", "test", "--timing", appDir)
-	if code != 0 || !strings.Contains(out, "1 passed, 0 failed") {
-		t.Fatalf("dependency test failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "test", "--timing", appDir)
+	if exitCode != 0 || !strings.Contains(stdout, "1 passed, 0 failed") {
+		t.Fatalf("dependency test failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
-	if !strings.Contains(errOut, "deps ") {
-		t.Fatalf("expected deps in timing line, got %q", errOut)
+	if !strings.Contains(stderr, "deps ") {
+		t.Fatalf("expected deps in timing line, got %q", stderr)
 	}
 }
 
@@ -427,19 +427,19 @@ class MainTest {
 }
 `)
 
-	origWD, err := os.Getwd()
+	originalWorkDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chdir(appDir); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = os.Chdir(origWD) }()
+	defer func() { _ = os.Chdir(originalWorkDir) }()
 
 	// ja add --test ../testutil adds under [test.dependencies].
-	code, out, errOut := execCLI(t, cacheDir, "", "add", "--test", "../testutil")
-	if code != 0 || !strings.Contains(out, "added test testutil") {
-		t.Fatalf("ja add --test failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "add", "--test", "../testutil")
+	if exitCode != 0 || !strings.Contains(stdout, "added test testutil") {
+		t.Fatalf("ja add --test failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 	tomlRaw, err := os.ReadFile(filepath.Join(appDir, "ja.toml"))
 	if err != nil || !strings.Contains(string(tomlRaw), "[test.dependencies]") {
@@ -447,31 +447,31 @@ class MainTest {
 	}
 
 	// ja test compiles and runs using testutil.
-	code, out, errOut = execCLI(t, cacheDir, "", "test")
-	if code != 0 || !strings.Contains(out, "PASS app.MainTest#testUsesTestOnlyDep") {
-		t.Fatalf("ja test with test.dependencies failed: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "test")
+	if exitCode != 0 || !strings.Contains(stdout, "PASS app.MainTest#testUsesTestOnlyDep") {
+		t.Fatalf("ja test with test.dependencies failed: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 
 	// ja deps lists test-dir kind.
-	code, depsOut, errOut := execCLI(t, cacheDir, "", "deps")
-	if code != 0 || !strings.Contains(depsOut, "test-dir") || !strings.Contains(depsOut, "testutil") {
-		t.Fatalf("unexpected ja deps output: code=%d out=%q err=%q", code, depsOut, errOut)
+	exitCode, depsStdout, stderr := execCLI(t, cacheDir, "", "deps")
+	if exitCode != 0 || !strings.Contains(depsStdout, "test-dir") || !strings.Contains(depsStdout, "testutil") {
+		t.Fatalf("unexpected ja deps output: code=%d out=%q err=%q", exitCode, depsStdout, stderr)
 	}
 
 	// ja build must NOT include testutil classes in production fat JAR.
 	fatJar := filepath.Join(appDir, "myapp.jar")
-	code, _, errOut = execCLI(t, cacheDir, "", "build", "-o", fatJar)
-	if code != 0 {
-		t.Fatalf("ja build failed: code=%d err=%q", code, errOut)
+	exitCode, _, stderr = execCLI(t, cacheDir, "", "build", "-o", fatJar)
+	if exitCode != 0 {
+		t.Fatalf("ja build failed: code=%d err=%q", exitCode, stderr)
 	}
-	zr, err := zip.OpenReader(fatJar)
+	zipReader, err := zip.OpenReader(fatJar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zr.Close()
-	for _, f := range zr.File {
-		if strings.HasPrefix(f.Name, "testutil/") {
-			t.Fatalf("test-only dependency leaked into fat JAR: %s", f.Name)
+	defer zipReader.Close()
+	for _, entry := range zipReader.File {
+		if strings.HasPrefix(entry.Name, "testutil/") {
+			t.Fatalf("test-only dependency leaked into fat JAR: %s", entry.Name)
 		}
 	}
 
@@ -480,8 +480,8 @@ class MainTest {
 import testutil.Check;
 public class Bad { static void x() { Check.equal(1, 1); } }
 `)
-	code, _, errOut = execCLI(t, cacheDir, "", "build")
-	if code == 0 {
+	exitCode, _, stderr = execCLI(t, cacheDir, "", "build")
+	if exitCode == 0 {
 		t.Fatalf("expected src/main compile error when importing test-only dependency")
 	}
 }

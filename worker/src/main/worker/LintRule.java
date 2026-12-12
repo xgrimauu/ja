@@ -9,5 +9,5 @@ import java.util.List;
 public interface LintRule {
     String name();
 
-    void check(CompilationUnitTree unit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> out);
+    void check(CompilationUnitTree compilationUnit, String filePath, Trees trees, DocTrees docTrees, List<LintDiagnostic> diagnostics);
 }

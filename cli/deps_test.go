@@ -24,15 +24,15 @@ func buildTestJar(t *testing.T, jdk JDK, sources map[string]string, extras map[s
 		t.Fatal(err)
 	}
 	var srcFiles []string
-	for rel, code := range sources {
-		p := filepath.Join(srcDir, rel)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	for relPath, code := range sources {
+		srcPath := filepath.Join(srcDir, relPath)
+		if err := os.MkdirAll(filepath.Dir(srcPath), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(p, []byte(code), 0o644); err != nil {
+		if err := os.WriteFile(srcPath, []byte(code), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		srcFiles = append(srcFiles, p)
+		srcFiles = append(srcFiles, srcPath)
 	}
 	args := []string{"-d", outDir, "-encoding", "UTF-8"}
 	if len(classpath) > 0 {
@@ -43,13 +43,13 @@ func buildTestJar(t *testing.T, jdk JDK, sources map[string]string, extras map[s
 		t.Fatalf("javac test jar failed: %v\n%s", err, out)
 	}
 
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
+	var jarBuf bytes.Buffer
+	zipWriter := zip.NewWriter(&jarBuf)
 	err := filepath.Walk(outDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return err
 		}
-		rel, err := filepath.Rel(outDir, path)
+		relPath, err := filepath.Rel(outDir, path)
 		if err != nil {
 			return err
 		}
@@ -57,50 +57,50 @@ func buildTestJar(t *testing.T, jdk JDK, sources map[string]string, extras map[s
 		if err != nil {
 			return err
 		}
-		w, err := zw.Create(filepath.ToSlash(rel))
+		entryWriter, err := zipWriter.Create(filepath.ToSlash(relPath))
 		if err != nil {
 			return err
 		}
-		_, err = w.Write(raw)
+		_, err = entryWriter.Write(raw)
 		return err
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, content := range extras {
-		w, err := zw.Create(name)
+		entryWriter, err := zipWriter.Create(name)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := w.Write([]byte(content)); err != nil {
+		if _, err := entryWriter.Write([]byte(content)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := zw.Close(); err != nil {
+	if err := zipWriter.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes()
+	return jarBuf.Bytes()
 }
 
 func chdirTemp(t *testing.T, dir string) {
 	t.Helper()
-	orig, err := os.Getwd()
+	origDir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chdir(orig) })
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
 }
 
 func TestFlatSrcMainLayoutAndInit(t *testing.T) {
 	cacheDir := t.TempDir()
-	projDir := filepath.Join(t.TempDir(), "flatapp")
-	if err := os.MkdirAll(projDir, 0o755); err != nil {
+	projectDir := filepath.Join(t.TempDir(), "flatapp")
+	if err := os.MkdirAll(projectDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	chdirTemp(t, projDir)
+	chdirTemp(t, projectDir)
 
 	code, out, errOut := execCLI(t, cacheDir, "", "init", "--org", "com.xavi", "flatapp")
 	if code != 0 || !strings.Contains(out, "initialized flatapp") {
@@ -109,19 +109,19 @@ func TestFlatSrcMainLayoutAndInit(t *testing.T) {
 
 	// Add nested package directly under src/main (no src/main/java/com/xavi bloat)
 	// and an invalid file under src/test that must be ignored by build/run.
-	writeJavaFile(t, projDir, "src/main/greet/Greeter.java", `package greet;
+	writeJavaFile(t, projectDir, "src/main/greet/Greeter.java", `package greet;
 public class Greeter {
     public static String hi() { return "flat-ok"; }
 }
 `)
-	writeJavaFile(t, projDir, "src/main/Main.java", `import greet.Greeter;
+	writeJavaFile(t, projectDir, "src/main/Main.java", `import greet.Greeter;
 public class Main {
     public static void main(String[] args) {
         System.out.println(Greeter.hi());
     }
 }
 `)
-	writeJavaFile(t, projDir, "src/test/BrokenTest.java", "not valid java code")
+	writeJavaFile(t, projectDir, "src/test/BrokenTest.java", "not valid java code")
 
 	code, out, errOut = execCLI(t, cacheDir, "", "run")
 	if code != 0 || strings.TrimSpace(out) != "flat-ok" {
@@ -132,7 +132,7 @@ public class Main {
 	if code != 0 {
 		t.Fatalf("flat ja build failed: %s", errOut)
 	}
-	jarPath := filepath.Join(projDir, "flatapp.jar")
+	jarPath := filepath.Join(projectDir, "flatapp.jar")
 	jdk, err := detectJDK(cacheDir)
 	if err != nil {
 		t.Fatal(err)
@@ -249,12 +249,12 @@ func initGitRepo(t *testing.T, dir string) {
 	}
 }
 
-func commitAndTag(t *testing.T, dir, msg, tag string) {
+func commitAndTag(t *testing.T, dir, message, tag string) {
 	t.Helper()
 	if out, err := runGit(dir, "add", "."); err != nil {
 		t.Fatalf("git add: %v: %s", err, out)
 	}
-	if out, err := runGit(dir, "commit", "-q", "-m", msg); err != nil {
+	if out, err := runGit(dir, "commit", "-q", "-m", message); err != nil {
 		t.Fatalf("git commit: %v: %s", err, out)
 	}
 	if out, err := runGit(dir, "tag", tag); err != nil {
@@ -332,14 +332,14 @@ public class Main {
 		t.Fatalf("expected MVS mid+0.2.0, code=%d out=%q err=%q", code, out, errOut)
 	}
 
-	lock, ok, err := loadLockfile(appDir)
-	if err != nil || !ok || len(lock.Git) != 2 {
-		t.Fatalf("expected 2 locked git deps, ok=%v err=%v lock=%+v", ok, err, lock)
+	lockfile, ok, err := loadLockfile(appDir)
+	if err != nil || !ok || len(lockfile.Git) != 2 {
+		t.Fatalf("expected 2 locked git deps, ok=%v err=%v lock=%+v", ok, err, lockfile)
 	}
 
 	// Tamper with cached git source -> SHA-256 integrity check must reject build.
-	tampered := filepath.Join(gitCachedSourceDir(cacheDir, lock.Git[0].Commit), "src/main/Tamper.java")
-	if err := os.WriteFile(tampered, []byte("class Tamper {}"), 0o644); err != nil {
+	tamperedPath := filepath.Join(gitCachedSourceDir(cacheDir, lockfile.Git[0].Commit), "src/main/Tamper.java")
+	if err := os.WriteFile(tamperedPath, []byte("class Tamper {}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	code, _, errOut = execCLI(t, cacheDir, "", "run")
@@ -463,22 +463,22 @@ public class ApiLib {
 		"/com/test/api/2.0.0/api-2.0.0.jar":       apiJarBytes,
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		requests.Add(1)
-		if corruptCore.Load() && r.URL.Path == "/com/test/core/1.2.0/core-1.2.0.jar" {
-			_, _ = w.Write([]byte("tampered-bytes"))
+		if corruptCore.Load() && request.URL.Path == "/com/test/core/1.2.0/core-1.2.0.jar" {
+			_, _ = writer.Write([]byte("tampered-bytes"))
 			return
 		}
-		data, ok := files[r.URL.Path]
+		data, ok := files[request.URL.Path]
 		if !ok {
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = writer.Write(data)
 	}))
-	defer srv.Close()
+	defer server.Close()
 
-	t.Setenv("JA_MAVEN_REPO", srv.URL)
+	t.Setenv("JA_MAVEN_REPO", server.URL)
 
 	appDir := filepath.Join(t.TempDir(), "mvnapp")
 	if err := os.MkdirAll(appDir, 0o755); err != nil {
@@ -547,16 +547,16 @@ public class Main {
 		t.Fatalf("expected merged META-INF/services entries in fat jar, got %q", line)
 	}
 
-	zr, err := zip.OpenReader(fatJar)
+	zipReader, err := zip.OpenReader(fatJar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range zr.File {
-		if strings.HasSuffix(f.Name, ".SF") || strings.HasSuffix(f.Name, ".RSA") {
-			t.Fatalf("signature file should be stripped from fat jar: %s", f.Name)
+	for _, zipFile := range zipReader.File {
+		if strings.HasSuffix(zipFile.Name, ".SF") || strings.HasSuffix(zipFile.Name, ".RSA") {
+			t.Fatalf("signature file should be stripped from fat jar: %s", zipFile.Name)
 		}
 	}
-	_ = zr.Close()
+	_ = zipReader.Close()
 
 	// Deleting cached Maven JAR and serving corrupted bytes must trigger SHA-256 mismatch.
 	if err := os.RemoveAll(filepath.Join(cacheDir, "deps", "maven")); err != nil {
@@ -618,9 +618,9 @@ wildcard-import = "off"
 		t.Fatalf("expected updated maven entry, got:\n%s", text)
 	}
 
-	m, ok, err := loadManifest(dir)
-	if err != nil || !ok || m.Maven["com.google.code.gson:gson"] != "2.12.0" {
-		t.Fatalf("expected valid parsed manifest, ok=%v err=%v m=%+v", ok, err, m)
+	manifest, ok, err := loadManifest(dir)
+	if err != nil || !ok || manifest.Maven["com.google.code.gson:gson"] != "2.12.0" {
+		t.Fatalf("expected valid parsed manifest, ok=%v err=%v m=%+v", ok, err, manifest)
 	}
 
 	// Unknown top-level key must be rejected cleanly.
@@ -650,7 +650,7 @@ func TestAnnotationProcessorsBuildRunLintAndExclusion(t *testing.T) {
 	}
 
 	// Build a real JSR-269 annotation processor JAR + runtime annotation API JAR.
-	annJar := buildTestJar(t, jdk,
+	annotationJar := buildTestJar(t, jdk,
 		map[string]string{
 			"com/test/apt/GenGreeting.java": `package com.test.apt;
 import java.lang.annotation.*;
@@ -663,12 +663,12 @@ public @interface GenGreeting {
 		},
 		nil,
 	)
-	annJarPath := filepath.Join(t.TempDir(), "ann.jar")
-	if err := os.WriteFile(annJarPath, annJar, 0o644); err != nil {
+	annotationJarPath := filepath.Join(t.TempDir(), "ann.jar")
+	if err := os.WriteFile(annotationJarPath, annotationJar, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	procJar := buildTestJar(t, jdk,
+	processorJar := buildTestJar(t, jdk,
 		map[string]string{
 			"com/test/apt/GreetingProcessor.java": `package com.test.apt;
 import java.io.*;
@@ -710,16 +710,16 @@ public final class GreetingProcessor extends AbstractProcessor {
 		map[string]string{
 			"META-INF/services/javax.annotation.processing.Processor": "com.test.apt.GreetingProcessor\n",
 		},
-		annJarPath,
+		annotationJarPath,
 	)
 
-	annPOM := `<?xml version="1.0" encoding="UTF-8"?>
+	annotationPOM := `<?xml version="1.0" encoding="UTF-8"?>
 <project>
   <groupId>com.test</groupId>
   <artifactId>greeting-api</artifactId>
   <version>1.0.0</version>
 </project>`
-	procPOM := `<?xml version="1.0" encoding="UTF-8"?>
+	processorPOM := `<?xml version="1.0" encoding="UTF-8"?>
 <project>
   <groupId>com.test</groupId>
   <artifactId>greeting-processor</artifactId>
@@ -734,22 +734,22 @@ public final class GreetingProcessor extends AbstractProcessor {
 </project>`
 
 	files := map[string][]byte{
-		"/com/test/greeting-api/1.0.0/greeting-api-1.0.0.pom":             []byte(annPOM),
-		"/com/test/greeting-api/1.0.0/greeting-api-1.0.0.jar":             annJar,
-		"/com/test/greeting-processor/1.0.0/greeting-processor-1.0.0.pom": []byte(procPOM),
-		"/com/test/greeting-processor/1.0.0/greeting-processor-1.0.0.jar": procJar,
+		"/com/test/greeting-api/1.0.0/greeting-api-1.0.0.pom":             []byte(annotationPOM),
+		"/com/test/greeting-api/1.0.0/greeting-api-1.0.0.jar":             annotationJar,
+		"/com/test/greeting-processor/1.0.0/greeting-processor-1.0.0.pom": []byte(processorPOM),
+		"/com/test/greeting-processor/1.0.0/greeting-processor-1.0.0.jar": processorJar,
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, ok := files[r.URL.Path]
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		data, ok := files[request.URL.Path]
 		if !ok {
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = writer.Write(data)
 	}))
-	defer srv.Close()
-	t.Setenv("JA_MAVEN_REPO", srv.URL)
+	defer server.Close()
+	t.Setenv("JA_MAVEN_REPO", server.URL)
 
 	appDir := filepath.Join(t.TempDir(), "aptapp")
 	if err := os.MkdirAll(appDir, 0o755); err != nil {
@@ -821,21 +821,21 @@ public class Main {
 		t.Fatalf("java -jar aptapp.jar failed: err=%v out=%q", err, jarOut)
 	}
 
-	zr, err := zip.OpenReader(fatJar)
+	zipReader, err := zip.OpenReader(fatJar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zr.Close()
-	foundGen := false
-	for _, f := range zr.File {
-		if f.Name == "GeneratedGreeting.class" {
-			foundGen = true
+	defer zipReader.Close()
+	foundGenerated := false
+	for _, zipFile := range zipReader.File {
+		if zipFile.Name == "GeneratedGreeting.class" {
+			foundGenerated = true
 		}
-		if strings.Contains(f.Name, "GreetingProcessor.class") || f.Name == "META-INF/services/javax.annotation.processing.Processor" {
-			t.Fatalf("processor artifact leaked into production fat JAR: %s", f.Name)
+		if strings.Contains(zipFile.Name, "GreetingProcessor.class") || zipFile.Name == "META-INF/services/javax.annotation.processing.Processor" {
+			t.Fatalf("processor artifact leaked into production fat JAR: %s", zipFile.Name)
 		}
 	}
-	if !foundGen {
+	if !foundGenerated {
 		t.Fatal("expected GeneratedGreeting.class in fat JAR")
 	}
 }
@@ -916,16 +916,16 @@ public class LibB { public static String id() { return "B"; } }
 		"/com/mock/lib-b/1.0.0/lib-b-1.0.0.pom": []byte(pomB),
 		"/com/mock/lib-b/1.0.0/lib-b-1.0.0.jar": jarB,
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, ok := files[r.URL.Path]
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		data, ok := files[request.URL.Path]
 		if !ok {
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = writer.Write(data)
 	}))
-	defer srv.Close()
-	t.Setenv("JA_MAVEN_REPO", srv.URL)
+	defer server.Close()
+	t.Setenv("JA_MAVEN_REPO", server.URL)
 
 	root := t.TempDir()
 	depDir := filepath.Join(root, "shared")
@@ -1047,28 +1047,28 @@ class MainTest {
 	}
 
 	// Inspect fat JAR contents directly.
-	zr, err := zip.OpenReader(fatJar)
+	zipReader, err := zip.OpenReader(fatJar)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zr.Close()
+	defer zipReader.Close()
 	jarEntries := make(map[string]string)
 	jarDirs := make(map[string]bool)
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || strings.HasSuffix(f.Name, "/") {
-			jarDirs[f.Name] = true
+	for _, zipFile := range zipReader.File {
+		if zipFile.FileInfo().IsDir() || strings.HasSuffix(zipFile.Name, "/") {
+			jarDirs[zipFile.Name] = true
 			continue
 		}
-		rc, err := f.Open()
+		entryReader, err := zipFile.Open()
 		if err != nil {
 			t.Fatal(err)
 		}
-		raw, err := io.ReadAll(rc)
-		_ = rc.Close()
+		raw, err := io.ReadAll(entryReader)
+		_ = entryReader.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		jarEntries[f.Name] = string(raw)
+		jarEntries[zipFile.Name] = string(raw)
 	}
 	for _, wantDir := range []string{"META-INF/", "app/", "com/", "com/mock/", "com/mock/a/", "com/mock/b/"} {
 		if !jarDirs[wantDir] {
@@ -1136,33 +1136,33 @@ public class Lib { public static String msg() { return "retried-ok"; } }
 </project>`
 
 	var jarRequests atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("User-Agent") != "ja/"+jaVersion {
-			w.Header().Set("Retry-After", "1601")
-			w.WriteHeader(http.StatusTooManyRequests)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("User-Agent") != "ja/"+jaVersion {
+			writer.Header().Set("Retry-After", "1601")
+			writer.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
-		switch r.URL.Path {
+		switch request.URL.Path {
 		case "/com/retry/demo/1.0.0/demo-1.0.0.pom":
-			_, _ = w.Write([]byte(pomXML))
+			_, _ = writer.Write([]byte(pomXML))
 		case "/com/retry/demo/1.0.0/demo-1.0.0.jar":
-			n := jarRequests.Add(1)
-			if n == 1 {
-				w.Header().Set("Retry-After", "0")
-				w.WriteHeader(http.StatusTooManyRequests)
+			requestCount := jarRequests.Add(1)
+			if requestCount == 1 {
+				writer.Header().Set("Retry-After", "0")
+				writer.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
-			_, _ = w.Write(jarBytes)
+			_, _ = writer.Write(jarBytes)
 		default:
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 		}
 	}))
-	defer srv.Close()
-	t.Setenv("JA_MAVEN_REPO", srv.URL)
+	defer server.Close()
+	t.Setenv("JA_MAVEN_REPO", server.URL)
 
-	projDir := t.TempDir()
-	writeJavaFile(t, projDir, "ja.toml", "name = \"retryapp\"\njava = 21\n\n[maven]\n\"com.retry:demo\" = \"1.0.0\"\n")
-	writeJavaFile(t, projDir, "src/main/Main.java", `import com.retry.Lib;
+	projectDir := t.TempDir()
+	writeJavaFile(t, projectDir, "ja.toml", "name = \"retryapp\"\njava = 21\n\n[maven]\n\"com.retry:demo\" = \"1.0.0\"\n")
+	writeJavaFile(t, projectDir, "src/main/Main.java", `import com.retry.Lib;
 public class Main {
     public static void main(String[] args) {
         System.out.println(Lib.msg());
@@ -1171,7 +1171,7 @@ public class Main {
 `)
 
 	// First sync retries HTTP 429 once and succeeds with User-Agent: ja/<version>.
-	code, _, errOut := execCLI(t, cacheDir, "", "sync", projDir)
+	code, _, errOut := execCLI(t, cacheDir, "", "sync", projectDir)
 	if code != 0 {
 		t.Fatalf("first ja sync failed: code=%d err=%q", code, errOut)
 	}
@@ -1180,7 +1180,7 @@ public class Main {
 	}
 
 	// Second ja sync hits the coordinate cache and makes zero JAR HTTP requests.
-	code, _, errOut = execCLI(t, cacheDir, "", "sync", projDir)
+	code, _, errOut = execCLI(t, cacheDir, "", "sync", projectDir)
 	if code != 0 {
 		t.Fatalf("second ja sync failed: code=%d err=%q", code, errOut)
 	}
@@ -1192,7 +1192,7 @@ public class Main {
 	if err := os.RemoveAll(filepath.Join(cacheDir, "deps", "maven")); err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := execCLI(t, cacheDir, "", "run", projDir)
+	code, out, errOut := execCLI(t, cacheDir, "", "run", projectDir)
 	if code != 0 || strings.TrimSpace(out) != "retried-ok" {
 		t.Fatalf("ja run after locked re-fetch failed: code=%d out=%q err=%q", code, out, errOut)
 	}
@@ -1218,9 +1218,9 @@ func TestCompareVersionsPreReleaseAndQualifiers(t *testing.T) {
 		{"1.2", "1.2.1", -1},
 		{"v0.1.0", "v0.2.0", -1},
 	}
-	for _, tc := range cases {
-		if got := compareVersions(tc.a, tc.b); got != tc.want {
-			t.Errorf("compareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
+	for _, testCase := range cases {
+		if got := compareVersions(testCase.a, testCase.b); got != testCase.want {
+			t.Errorf("compareVersions(%q, %q) = %d, want %d", testCase.a, testCase.b, got, testCase.want)
 		}
 	}
 }
@@ -1250,16 +1250,16 @@ func TestMavenExclusionsDoNotBlockUnexcludedPath(t *testing.T) {
 		"/com/ex/leaf/2.0.0/leaf-2.0.0.jar": emptyJar,
 	}
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, ok := files[r.URL.Path]
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		data, ok := files[request.URL.Path]
 		if !ok {
-			http.NotFound(w, r)
+			http.NotFound(writer, request)
 			return
 		}
-		_, _ = w.Write(data)
+		_, _ = writer.Write(data)
 	}))
-	defer srv.Close()
-	t.Setenv("JA_MAVEN_REPO", srv.URL)
+	defer server.Close()
+	t.Setenv("JA_MAVEN_REPO", server.URL)
 
 	resolver := newMavenResolver(cacheDir)
 	locked, err := resolver.resolveAll([]mavenCoord{
@@ -1271,9 +1271,9 @@ func TestMavenExclusionsDoNotBlockUnexcludedPath(t *testing.T) {
 		t.Fatalf("resolveAll: %v", err)
 	}
 	gotLeaf := ""
-	for _, j := range locked {
-		if strings.HasPrefix(j.Coord, "com.ex:leaf:") {
-			gotLeaf = j.Coord
+	for _, jar := range locked {
+		if strings.HasPrefix(jar.Coord, "com.ex:leaf:") {
+			gotLeaf = jar.Coord
 		}
 	}
 	if gotLeaf != "com.ex:leaf:2.0.0" {

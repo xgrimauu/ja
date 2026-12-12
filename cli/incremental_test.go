@@ -48,12 +48,12 @@ public class ExtraB {
 `)
 
 	// Initial full compile.
-	res1, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
+	initialResult, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
 	if err != nil {
 		t.Fatalf("initial compile: %v", err)
 	}
-	if res1.Incremental || res1.CompiledFiles != 5 {
-		t.Fatalf("expected full compile of 5 files, got incremental=%v compiled=%d", res1.Incremental, res1.CompiledFiles)
+	if initialResult.Incremental || initialResult.CompiledFiles != 5 {
+		t.Fatalf("expected full compile of 5 files, got incremental=%v compiled=%d", initialResult.Incremental, initialResult.CompiledFiles)
 	}
 
 	// Edit only Greeter.java's private constant and method body -> ABI unchanged -> only 1/5 compiled.
@@ -68,17 +68,17 @@ public class Greeter {
 }
 `)
 
-	res2, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
+	incrementalResult, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
 	if err != nil {
 		t.Fatalf("incremental compile: %v", err)
 	}
-	if !res2.Incremental || res2.CompiledFiles != 1 || res2.FileCount != 5 {
-		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", res2.Incremental, res2.CompiledFiles, res2.FileCount)
+	if !incrementalResult.Incremental || incrementalResult.CompiledFiles != 1 || incrementalResult.FileCount != 5 {
+		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", incrementalResult.Incremental, incrementalResult.CompiledFiles, incrementalResult.FileCount)
 	}
 
-	code, out, errOut := execCLI(t, cacheDir, "", "run", projDir)
-	if code != 0 || strings.TrimSpace(out) != "hola WORLD:16:A:B" {
-		t.Fatalf("unexpected run output: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "run", projDir)
+	if exitCode != 0 || strings.TrimSpace(stdout) != "hola WORLD:16:A:B" {
+		t.Fatalf("unexpected run output: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -140,17 +140,17 @@ public class Main {
     }
 }
 `)
-	res, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
+	result, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
 	if err != nil {
 		t.Fatalf("compile after fixing caller: %v", err)
 	}
-	if !res.Incremental || res.CompiledFiles != 2 {
-		t.Fatalf("expected incremental compile of 2/6 files, got incremental=%v compiled=%d/%d", res.Incremental, res.CompiledFiles, res.FileCount)
+	if !result.Incremental || result.CompiledFiles != 2 {
+		t.Fatalf("expected incremental compile of 2/6 files, got incremental=%v compiled=%d/%d", result.Incremental, result.CompiledFiles, result.FileCount)
 	}
 
-	code, out, errOut := execCLI(t, cacheDir, "", "run", projDir)
-	if code != 0 || strings.TrimSpace(out) != "gogo" {
-		t.Fatalf("unexpected output: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "run", projDir)
+	if exitCode != 0 || strings.TrimSpace(stdout) != "gogo" {
+		t.Fatalf("unexpected output: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -175,13 +175,13 @@ public class Main {
     }
 }
 `)
-	for _, n := range []string{"U1", "U2", "U3", "U4"} {
-		writeJavaFile(t, projDir, "src/main/app/"+n+".java", "package app; public class "+n+" {}")
+	for _, className := range []string{"U1", "U2", "U3", "U4"} {
+		writeJavaFile(t, projDir, "src/main/app/"+className+".java", "package app; public class "+className+" {}")
 	}
 
-	code, out, errOut := execCLI(t, cacheDir, "", "run", projDir)
-	if code != 0 || strings.TrimSpace(out) != "v1" {
-		t.Fatalf("initial run: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "run", projDir)
+	if exitCode != 0 || strings.TrimSpace(stdout) != "v1" {
+		t.Fatalf("initial run: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 
 	// Change inlined compile-time constant -> must recompile Main.java so it does not print stale "v1".
@@ -191,17 +191,17 @@ public class Constants {
 }
 `)
 
-	res, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
+	result, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
 	if err != nil {
 		t.Fatalf("compile after constant change: %v", err)
 	}
-	if !res.Incremental || res.CompiledFiles != 2 {
-		t.Fatalf("expected incremental compile of 2/6 files (Constants + Main), got incremental=%v compiled=%d/%d", res.Incremental, res.CompiledFiles, res.FileCount)
+	if !result.Incremental || result.CompiledFiles != 2 {
+		t.Fatalf("expected incremental compile of 2/6 files (Constants + Main), got incremental=%v compiled=%d/%d", result.Incremental, result.CompiledFiles, result.FileCount)
 	}
 
-	code, out, errOut = execCLI(t, cacheDir, "", "run", projDir)
-	if code != 0 || strings.TrimSpace(out) != "v2" {
-		t.Fatalf("expected updated constant v2, got code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr = execCLI(t, cacheDir, "", "run", projDir)
+	if exitCode != 0 || strings.TrimSpace(stdout) != "v2" {
+		t.Fatalf("expected updated constant v2, got code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -265,17 +265,17 @@ public class Service { public static String msg() { return "one"; } }
 	writeJavaFile(t, projDir, "src/main/Service.java", `package com.flat;
 public class Service { public static String msg() { return "two"; } }
 `)
-	res, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
+	result, err := compileTarget(jdk, cacheDir, projDir, CompileOptions{})
 	if err != nil {
 		t.Fatalf("incremental compile on flat layout: %v", err)
 	}
-	if !res.Incremental || res.CompiledFiles != 1 {
-		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", res.Incremental, res.CompiledFiles, res.FileCount)
+	if !result.Incremental || result.CompiledFiles != 1 {
+		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", result.Incremental, result.CompiledFiles, result.FileCount)
 	}
 
-	code, out, errOut := execCLI(t, cacheDir, "", "run", projDir)
-	if code != 0 || strings.TrimSpace(out) != "two" {
-		t.Fatalf("unexpected run output: code=%d out=%q err=%q", code, out, errOut)
+	exitCode, stdout, stderr := execCLI(t, cacheDir, "", "run", projDir)
+	if exitCode != 0 || strings.TrimSpace(stdout) != "two" {
+		t.Fatalf("unexpected run output: code=%d out=%q err=%q", exitCode, stdout, stderr)
 	}
 }
 
@@ -289,9 +289,9 @@ func TestExtractJavaPackage(t *testing.T) {
 		{"public class DefaultPkg {}", ""},
 		{"packageName = 1;", ""},
 	}
-	for _, tc := range cases {
-		if got := extractJavaPackage([]byte(tc.src)); got != tc.want {
-			t.Errorf("extractJavaPackage(%q) = %q, want %q", tc.src, got, tc.want)
+	for _, testCase := range cases {
+		if got := extractJavaPackage([]byte(testCase.src)); got != testCase.want {
+			t.Errorf("extractJavaPackage(%q) = %q, want %q", testCase.src, got, testCase.want)
 		}
 	}
 }
@@ -304,7 +304,7 @@ func TestIncrementalWithAnnotationProcessor(t *testing.T) {
 	}
 	t.Cleanup(func() { _, _ = stopDaemon(jdk, cacheDir) })
 
-	annJar := buildTestJar(t, jdk, map[string]string{
+	annotationJarBytes := buildTestJar(t, jdk, map[string]string{
 		"com/inc/apt/Tag.java": `package com.inc.apt;
 import java.lang.annotation.*;
 @Retention(RetentionPolicy.CLASS)
@@ -312,12 +312,12 @@ import java.lang.annotation.*;
 public @interface Tag { String value(); }
 `,
 	}, nil)
-	annJarPath := filepath.Join(t.TempDir(), "tag-api.jar")
-	if err := os.WriteFile(annJarPath, annJar, 0o644); err != nil {
+	annotationJarPath := filepath.Join(t.TempDir(), "tag-api.jar")
+	if err := os.WriteFile(annotationJarPath, annotationJarBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	procJar := buildTestJar(t, jdk, map[string]string{
+	processorJarBytes := buildTestJar(t, jdk, map[string]string{
 		"com/inc/apt/TagProcessor.java": `package com.inc.apt;
 import java.io.*;
 import java.util.*;
@@ -351,9 +351,9 @@ public final class TagProcessor extends AbstractProcessor {
 `,
 	}, map[string]string{
 		"META-INF/services/javax.annotation.processing.Processor": "com.inc.apt.TagProcessor\n",
-	}, annJarPath)
-	procJarPath := filepath.Join(t.TempDir(), "tag-proc.jar")
-	if err := os.WriteFile(procJarPath, procJar, 0o644); err != nil {
+	}, annotationJarPath)
+	processorJarPath := filepath.Join(t.TempDir(), "tag-proc.jar")
+	if err := os.WriteFile(processorJarPath, processorJarBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -370,23 +370,23 @@ public class Main {
 	writeJavaFile(t, projDir, "src/main/app/Helper.java", `package app;
 public class Helper { public static String label() { return "one"; } }
 `)
-	for _, n := range []string{"A", "B", "C"} {
-		writeJavaFile(t, projDir, "src/main/app/"+n+".java", "package app; public class "+n+" {}")
+	for _, className := range []string{"A", "B", "C"} {
+		writeJavaFile(t, projDir, "src/main/app/"+className+".java", "package app; public class "+className+" {}")
 	}
 
 	inputs := BuildInputs{
-		Classpath:       []string{annJarPath},
+		Classpath:       []string{annotationJarPath},
 		ClasspathTokens: []string{"jar:tag-api"},
-		ProcessorPath:   []string{procJarPath, annJarPath},
+		ProcessorPath:   []string{processorJarPath, annotationJarPath},
 		ProcessorTokens: []string{"proc:tag-proc"},
 	}
 
 	// 1. Initial full compile generates app.GeneratedTag.
-	res1, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
+	initialResult, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
 	if err != nil {
 		t.Fatalf("initial compile: %v", err)
 	}
-	if res1.Incremental {
+	if initialResult.Incremental {
 		t.Fatal("expected initial full compile")
 	}
 
@@ -394,14 +394,14 @@ public class Helper { public static String label() { return "one"; } }
 	writeJavaFile(t, projDir, "src/main/app/Helper.java", `package app;
 public class Helper { public static String label() { return "two"; } }
 `)
-	res2, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
+	incrementalResult, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
 	if err != nil {
 		t.Fatalf("incremental compile on Helper.java: %v", err)
 	}
-	if !res2.Incremental || res2.CompiledFiles != 1 {
-		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", res2.Incremental, res2.CompiledFiles, res2.FileCount)
+	if !incrementalResult.Incremental || incrementalResult.CompiledFiles != 1 {
+		t.Fatalf("expected incremental compile of 1/5 files, got incremental=%v compiled=%d/%d", incrementalResult.Incremental, incrementalResult.CompiledFiles, incrementalResult.FileCount)
 	}
-	if _, err := os.Stat(filepath.Join(res2.ClassesDir, "app", "GeneratedTag.class")); err != nil {
+	if _, err := os.Stat(filepath.Join(incrementalResult.ClassesDir, "app", "GeneratedTag.class")); err != nil {
 		t.Fatalf("expected GeneratedTag.class to be preserved: %v", err)
 	}
 
@@ -415,11 +415,11 @@ public class Main {
     }
 }
 `)
-	res3, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
+	fallbackResult, err := compileTargetWithInputs(jdk, cacheDir, projDir, CompileOptions{}, inputs)
 	if err != nil {
 		t.Fatalf("compile after annotation edit: %v", err)
 	}
-	if res3.Incremental {
-		t.Fatalf("expected full compile fallback after annotation change with active processor, got incremental=%v", res3.Incremental)
+	if fallbackResult.Incremental {
+		t.Fatalf("expected full compile fallback after annotation change with active processor, got incremental=%v", fallbackResult.Incremental)
 	}
 }
