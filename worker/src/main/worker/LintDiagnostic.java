@@ -11,58 +11,58 @@ public record LintDiagnostic(
         String message) {
 
     public static String toJsonArray(List<LintDiagnostic> diagnostics) {
-        StringBuilder sb = new StringBuilder(diagnostics.size() * 96 + 2);
-        sb.append('[');
+        StringBuilder stringBuilder = new StringBuilder(diagnostics.size() * 96 + 2);
+        stringBuilder.append('[');
         for (int i = 0; i < diagnostics.size(); i++) {
             if (i > 0) {
-                sb.append(',');
+                stringBuilder.append(',');
             }
-            LintDiagnostic d = diagnostics.get(i);
-            sb.append("{\"file\":");
-            appendJsonString(sb, d.file);
-            sb.append(",\"line\":").append(d.line);
-            if (d.column > 0) {
-                sb.append(",\"column\":").append(d.column);
+            LintDiagnostic diagnostic = diagnostics.get(i);
+            stringBuilder.append("{\"file\":");
+            appendJsonString(stringBuilder, diagnostic.file);
+            stringBuilder.append(",\"line\":").append(diagnostic.line);
+            if (diagnostic.column > 0) {
+                stringBuilder.append(",\"column\":").append(diagnostic.column);
             }
-            sb.append(",\"severity\":");
-            appendJsonString(sb, d.severity);
-            sb.append(",\"rule\":");
-            appendJsonString(sb, d.rule);
-            sb.append(",\"message\":");
-            appendJsonString(sb, d.message);
-            sb.append('}');
+            stringBuilder.append(",\"severity\":");
+            appendJsonString(stringBuilder, diagnostic.severity);
+            stringBuilder.append(",\"rule\":");
+            appendJsonString(stringBuilder, diagnostic.rule);
+            stringBuilder.append(",\"message\":");
+            appendJsonString(stringBuilder, diagnostic.message);
+            stringBuilder.append('}');
         }
-        sb.append(']');
-        return sb.toString();
+        stringBuilder.append(']');
+        return stringBuilder.toString();
     }
 
-    private static void appendJsonString(StringBuilder sb, String s) {
-        if (s == null) {
-            sb.append("null");
+    private static void appendJsonString(StringBuilder stringBuilder, String text) {
+        if (text == null) {
+            stringBuilder.append("null");
             return;
         }
-        sb.append('"');
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
+        stringBuilder.append('"');
+        for (int i = 0; i < text.length(); i++) {
+            char character = text.charAt(i);
+            switch (character) {
+                case '"' -> stringBuilder.append("\\\"");
+                case '\\' -> stringBuilder.append("\\\\");
+                case '\b' -> stringBuilder.append("\\b");
+                case '\f' -> stringBuilder.append("\\f");
+                case '\n' -> stringBuilder.append("\\n");
+                case '\r' -> stringBuilder.append("\\r");
+                case '\t' -> stringBuilder.append("\\t");
                 default -> {
-                    if (c < 0x20) {
-                        sb.append("\\u00");
-                        sb.append(Character.forDigit((c >> 4) & 0xf, 16));
-                        sb.append(Character.forDigit(c & 0xf, 16));
+                    if (character < 0x20) {
+                        stringBuilder.append("\\u00");
+                        stringBuilder.append(Character.forDigit((character >> 4) & 0xf, 16));
+                        stringBuilder.append(Character.forDigit(character & 0xf, 16));
                     } else {
-                        sb.append(c);
+                        stringBuilder.append(character);
                     }
                 }
             }
         }
-        sb.append('"');
+        stringBuilder.append('"');
     }
 }

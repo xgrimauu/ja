@@ -43,26 +43,26 @@ type daemonUnavailableError struct {
 	err error
 }
 
-func (e daemonUnavailableError) Error() string { return e.err.Error() }
-func (e daemonUnavailableError) Unwrap() error { return e.err }
+func (daemonErr daemonUnavailableError) Error() string { return daemonErr.err.Error() }
+func (daemonErr daemonUnavailableError) Unwrap() error { return daemonErr.err }
 
 func workerInstanceID(cacheDir string, jdk JDK) string {
-	h := sha256.New()
-	h.Write([]byte(cacheDir))
-	h.Write([]byte{0})
-	h.Write([]byte(jdk.Fingerprint))
-	h.Write([]byte{0})
-	h.Write(workerJarBytes)
-	return hex.EncodeToString(h.Sum(nil))[:12]
+	hasher := sha256.New()
+	hasher.Write([]byte(cacheDir))
+	hasher.Write([]byte{0})
+	hasher.Write([]byte(jdk.Fingerprint))
+	hasher.Write([]byte{0})
+	hasher.Write(workerJarBytes)
+	return hex.EncodeToString(hasher.Sum(nil))[:12]
 }
 
 func workerSocketPath(cacheDir string, jdk JDK) string {
-	id := workerInstanceID(cacheDir, jdk)
-	candidate := filepath.Join(cacheDir, "worker-"+id+".sock")
+	instanceID := workerInstanceID(cacheDir, jdk)
+	candidate := filepath.Join(cacheDir, "worker-"+instanceID+".sock")
 	if len(candidate) <= 95 {
 		return candidate
 	}
-	return filepath.Join("/tmp", fmt.Sprintf("ja-%d-%s.sock", os.Getuid(), id))
+	return filepath.Join("/tmp", fmt.Sprintf("ja-%d-%s.sock", os.Getuid(), instanceID))
 }
 
 func workerInfoPath(cacheDir string, jdk JDK) string {
@@ -93,41 +93,41 @@ func ensureWorkerJar(cacheDir string) (string, error) {
 }
 
 func encodeCompileRequest(options, files []string) string {
-	var b strings.Builder
-	b.WriteString("COMPILE ")
-	b.WriteString(strconv.Itoa(len(options)))
-	for _, opt := range options {
-		b.WriteByte(' ')
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(opt)))
+	var builder strings.Builder
+	builder.WriteString("COMPILE ")
+	builder.WriteString(strconv.Itoa(len(options)))
+	for _, option := range options {
+		builder.WriteByte(' ')
+		builder.WriteString(base64.StdEncoding.EncodeToString([]byte(option)))
 	}
 	for _, file := range files {
-		b.WriteByte(' ')
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(file)))
+		builder.WriteByte(' ')
+		builder.WriteString(base64.StdEncoding.EncodeToString([]byte(file)))
 	}
-	b.WriteByte('\n')
-	return b.String()
+	builder.WriteByte('\n')
+	return builder.String()
 }
 
 func encodeLintRequest(options, rules, files []string) string {
-	var b strings.Builder
-	b.WriteString("LINT ")
-	b.WriteString(strconv.Itoa(len(options)))
-	for _, opt := range options {
-		b.WriteByte(' ')
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(opt)))
+	var builder strings.Builder
+	builder.WriteString("LINT ")
+	builder.WriteString(strconv.Itoa(len(options)))
+	for _, option := range options {
+		builder.WriteByte(' ')
+		builder.WriteString(base64.StdEncoding.EncodeToString([]byte(option)))
 	}
-	b.WriteByte(' ')
-	b.WriteString(strconv.Itoa(len(rules)))
+	builder.WriteByte(' ')
+	builder.WriteString(strconv.Itoa(len(rules)))
 	for _, rule := range rules {
-		b.WriteByte(' ')
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(rule)))
+		builder.WriteByte(' ')
+		builder.WriteString(base64.StdEncoding.EncodeToString([]byte(rule)))
 	}
 	for _, file := range files {
-		b.WriteByte(' ')
-		b.WriteString(base64.StdEncoding.EncodeToString([]byte(file)))
+		builder.WriteByte(' ')
+		builder.WriteString(base64.StdEncoding.EncodeToString([]byte(file)))
 	}
-	b.WriteByte('\n')
-	return b.String()
+	builder.WriteByte('\n')
+	return builder.String()
 }
 
 func decodeCompileResponse(line string) (workerResponse, error) {
@@ -139,19 +139,19 @@ func decodeCompileResponse(line string) (workerResponse, error) {
 	if err != nil {
 		return workerResponse{}, fmt.Errorf("invalid worker elapsed time: %w", err)
 	}
-	diagBytes, err := base64.StdEncoding.DecodeString(parts[2])
+	diagnosticsBytes, err := base64.StdEncoding.DecodeString(parts[2])
 	if err != nil {
 		return workerResponse{}, fmt.Errorf("decode worker diagnostics: %w", err)
 	}
 	return workerResponse{
 		OK:          parts[0] == "OK",
 		ElapsedMs:   elapsed,
-		Diagnostics: string(diagBytes),
+		Diagnostics: string(diagnosticsBytes),
 	}, nil
 }
 
-func sendWorkerLine(sockPath, line string, timeout time.Duration) (string, error) {
-	conn, err := net.DialTimeout("unix", sockPath, timeout)
+func sendWorkerLine(socketPath, line string, timeout time.Duration) (string, error) {
+	conn, err := net.DialTimeout("unix", socketPath, timeout)
 	if err != nil {
 		return "", err
 	}
@@ -162,28 +162,28 @@ func sendWorkerLine(sockPath, line string, timeout time.Duration) (string, error
 		return "", err
 	}
 	reader := bufio.NewReader(conn)
-	resp, err := reader.ReadString('\n')
+	response, err := reader.ReadString('\n')
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimRight(resp, "\r\n"), nil
+	return strings.TrimRight(response, "\r\n"), nil
 }
 
-func pingWorker(sockPath string) error {
-	resp, err := sendWorkerLine(sockPath, "PING\n", 300*time.Millisecond)
+func pingWorker(socketPath string) error {
+	response, err := sendWorkerLine(socketPath, "PING\n", 300*time.Millisecond)
 	if err != nil {
 		return err
 	}
-	if resp != "PONG" {
-		return fmt.Errorf("unexpected ping response: %q", resp)
+	if response != "PONG" {
+		return fmt.Errorf("unexpected ping response: %q", response)
 	}
 	return nil
 }
 
 func daemonIdleSeconds() int {
 	if raw := strings.TrimSpace(os.Getenv("JA_DAEMON_IDLE_SECONDS")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
-			return n
+		if seconds, err := strconv.Atoi(raw); err == nil && seconds >= 0 {
+			return seconds
 		}
 	}
 	return 300
@@ -195,12 +195,12 @@ func probeUnixSockets(cacheDir string) error {
 		probePath = filepath.Join("/tmp", fmt.Sprintf("ja-probe-%d-%d.sock", os.Getpid(), time.Now().UnixNano()))
 	}
 	_ = os.Remove(probePath)
-	ln, err := net.Listen("unix", probePath)
+	listener, err := net.Listen("unix", probePath)
 	if err != nil {
 		return err
 	}
 	defer func() {
-		_ = ln.Close()
+		_ = listener.Close()
 		_ = os.Remove(probePath)
 	}()
 
@@ -213,9 +213,9 @@ func probeUnixSockets(cacheDir string) error {
 }
 
 func ensureDaemonRunning(jdk JDK, cacheDir string) (string, error) {
-	sockPath := workerSocketPath(cacheDir, jdk)
-	if err := pingWorker(sockPath); err == nil {
-		return sockPath, nil
+	socketPath := workerSocketPath(cacheDir, jdk)
+	if err := pingWorker(socketPath); err == nil {
+		return socketPath, nil
 	} else if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 		return "", daemonUnavailableError{err: err}
 	}
@@ -236,8 +236,8 @@ func ensureDaemonRunning(jdk JDK, cacheDir string) (string, error) {
 	}
 	defer syscall.Flock(int(lockFile.Fd()), syscall.LOCK_UN)
 
-	if err := pingWorker(sockPath); err == nil {
-		return sockPath, nil
+	if err := pingWorker(socketPath); err == nil {
+		return socketPath, nil
 	}
 
 	workerJar, err := ensureWorkerJar(cacheDir)
@@ -245,7 +245,7 @@ func ensureDaemonRunning(jdk JDK, cacheDir string) (string, error) {
 		return "", daemonUnavailableError{err: err}
 	}
 
-	_ = os.Remove(sockPath)
+	_ = os.Remove(socketPath)
 	logFile, err := os.OpenFile(workerLogPath(cacheDir, jdk), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return "", daemonUnavailableError{err: err}
@@ -257,7 +257,7 @@ func ensureDaemonRunning(jdk JDK, cacheDir string) (string, error) {
 		"-Xmx128m",
 		"-cp", workerJar,
 		workerMainClass,
-		"--socket", sockPath,
+		"--socket", socketPath,
 		"--idle-seconds", strconv.Itoa(daemonIdleSeconds()),
 	)
 	cmd.Stdin = nil
@@ -276,63 +276,63 @@ func ensureDaemonRunning(jdk JDK, cacheDir string) (string, error) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := pingWorker(sockPath); err == nil {
+		if err := pingWorker(socketPath); err == nil {
 			info := DaemonStatus{
 				Running:    true,
 				PID:        cmd.Process.Pid,
-				SocketPath: sockPath,
+				SocketPath: socketPath,
 				JDKVersion: jdk.Version,
 				JDKHome:    jdk.Home,
 			}
 			if encoded, err := json.Marshal(info); err == nil {
 				_ = os.WriteFile(workerInfoPath(cacheDir, jdk), encoded, 0o644)
 			}
-			return sockPath, nil
+			return socketPath, nil
 		} else if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EACCES) {
 			_ = cmd.Process.Kill()
-			_ = os.Remove(sockPath)
+			_ = os.Remove(socketPath)
 			return "", daemonUnavailableError{err: err}
 		}
 
 		select {
 		case waitErr := <-exited:
-			_ = os.Remove(sockPath)
+			_ = os.Remove(socketPath)
 			return "", daemonUnavailableError{err: fmt.Errorf("compiler daemon exited early: %w", waitErr)}
 		case <-time.After(15 * time.Millisecond):
 		}
 	}
 
 	_ = cmd.Process.Kill()
-	_ = os.Remove(sockPath)
+	_ = os.Remove(socketPath)
 	return "", daemonUnavailableError{err: errors.New("timed out waiting for compiler daemon")}
 }
 
 func compileViaDaemon(jdk JDK, cacheDir string, options, files []string) (workerResponse, error) {
-	sockPath, err := ensureDaemonRunning(jdk, cacheDir)
+	socketPath, err := ensureDaemonRunning(jdk, cacheDir)
 	if err != nil {
 		return workerResponse{}, err
 	}
 
-	req := encodeCompileRequest(options, files)
-	respLine, err := sendWorkerLine(sockPath, req, 60*time.Second)
+	request := encodeCompileRequest(options, files)
+	responseLine, err := sendWorkerLine(socketPath, request, 60*time.Second)
 	if err != nil {
 		return workerResponse{}, daemonUnavailableError{err: err}
 	}
-	return decodeCompileResponse(respLine)
+	return decodeCompileResponse(responseLine)
 }
 
 func lintViaDaemon(jdk JDK, cacheDir string, options, rules, files []string) (workerResponse, error) {
-	sockPath, err := ensureDaemonRunning(jdk, cacheDir)
+	socketPath, err := ensureDaemonRunning(jdk, cacheDir)
 	if err != nil {
 		return workerResponse{}, err
 	}
 
-	req := encodeLintRequest(options, rules, files)
-	respLine, err := sendWorkerLine(sockPath, req, 60*time.Second)
+	request := encodeLintRequest(options, rules, files)
+	responseLine, err := sendWorkerLine(socketPath, request, 60*time.Second)
 	if err != nil {
 		return workerResponse{}, daemonUnavailableError{err: err}
 	}
-	return decodeCompileResponse(respLine)
+	return decodeCompileResponse(responseLine)
 }
 
 func lintViaStdio(jdk JDK, cacheDir string, options, rules, files []string) (workerResponse, error) {
@@ -345,9 +345,9 @@ func lintViaStdio(jdk JDK, cacheDir string, options, rules, files []string) (wor
 }
 
 func getDaemonStatus(jdk JDK, cacheDir string) DaemonStatus {
-	sockPath := workerSocketPath(cacheDir, jdk)
+	socketPath := workerSocketPath(cacheDir, jdk)
 	status := DaemonStatus{
-		SocketPath: sockPath,
+		SocketPath: socketPath,
 		JDKVersion: jdk.Version,
 		JDKHome:    jdk.Home,
 	}
@@ -357,7 +357,7 @@ func getDaemonStatus(jdk JDK, cacheDir string) DaemonStatus {
 			status.PID = saved.PID
 		}
 	}
-	if pingWorker(sockPath) == nil {
+	if pingWorker(socketPath) == nil {
 		status.Running = true
 	} else {
 		status.PID = 0
@@ -366,7 +366,7 @@ func getDaemonStatus(jdk JDK, cacheDir string) DaemonStatus {
 }
 
 func stopDaemon(jdk JDK, cacheDir string) (bool, error) {
-	sockPath := workerSocketPath(cacheDir, jdk)
+	socketPath := workerSocketPath(cacheDir, jdk)
 	var savedPID int
 	if raw, err := os.ReadFile(workerInfoPath(cacheDir, jdk)); err == nil {
 		var saved DaemonStatus
@@ -376,11 +376,11 @@ func stopDaemon(jdk JDK, cacheDir string) (bool, error) {
 	}
 
 	stopped := false
-	if resp, err := sendWorkerLine(sockPath, "STOP\n", 1*time.Second); err == nil && resp == "BYE" {
+	if response, err := sendWorkerLine(socketPath, "STOP\n", 1*time.Second); err == nil && response == "BYE" {
 		stopped = true
 	} else if savedPID > 0 {
-		if proc, err := os.FindProcess(savedPID); err == nil {
-			if err := proc.Signal(syscall.SIGTERM); err == nil {
+		if process, err := os.FindProcess(savedPID); err == nil {
+			if err := process.Signal(syscall.SIGTERM); err == nil {
 				stopped = true
 			}
 		}
@@ -396,7 +396,7 @@ func stopDaemon(jdk JDK, cacheDir string) (bool, error) {
 		}
 	}
 
-	_ = os.Remove(sockPath)
+	_ = os.Remove(socketPath)
 	_ = os.Remove(workerInfoPath(cacheDir, jdk))
 	return stopped, nil
 }
@@ -434,11 +434,11 @@ func startStdioWorker(jdk JDK, cacheDir string) (*StdioWorker, error) {
 	}, nil
 }
 
-func (w *StdioWorker) Ping() error {
-	if _, err := io.WriteString(w.stdin, "PING\n"); err != nil {
+func (worker *StdioWorker) Ping() error {
+	if _, err := io.WriteString(worker.stdin, "PING\n"); err != nil {
 		return err
 	}
-	line, err := w.stdout.ReadString('\n')
+	line, err := worker.stdout.ReadString('\n')
 	if err != nil {
 		return err
 	}
@@ -448,30 +448,30 @@ func (w *StdioWorker) Ping() error {
 	return nil
 }
 
-func (w *StdioWorker) Compile(options, files []string) (workerResponse, error) {
-	if _, err := io.WriteString(w.stdin, encodeCompileRequest(options, files)); err != nil {
+func (worker *StdioWorker) Compile(options, files []string) (workerResponse, error) {
+	if _, err := io.WriteString(worker.stdin, encodeCompileRequest(options, files)); err != nil {
 		return workerResponse{}, err
 	}
-	line, err := w.stdout.ReadString('\n')
+	line, err := worker.stdout.ReadString('\n')
 	if err != nil {
 		return workerResponse{}, err
 	}
 	return decodeCompileResponse(line)
 }
 
-func (w *StdioWorker) Lint(options, rules, files []string) (workerResponse, error) {
-	if _, err := io.WriteString(w.stdin, encodeLintRequest(options, rules, files)); err != nil {
+func (worker *StdioWorker) Lint(options, rules, files []string) (workerResponse, error) {
+	if _, err := io.WriteString(worker.stdin, encodeLintRequest(options, rules, files)); err != nil {
 		return workerResponse{}, err
 	}
-	line, err := w.stdout.ReadString('\n')
+	line, err := worker.stdout.ReadString('\n')
 	if err != nil {
 		return workerResponse{}, err
 	}
 	return decodeCompileResponse(line)
 }
 
-func (w *StdioWorker) Close() error {
-	_, _ = io.WriteString(w.stdin, "STOP\n")
-	_ = w.stdin.Close()
-	return w.cmd.Wait()
+func (worker *StdioWorker) Close() error {
+	_, _ = io.WriteString(worker.stdin, "STOP\n")
+	_ = worker.stdin.Close()
+	return worker.cmd.Wait()
 }

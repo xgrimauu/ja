@@ -19,39 +19,39 @@ final class Proc {
 
     private Proc() {}
 
-    static Result run(Path cwd, Map<String, String> env, String... cmd) throws IOException, InterruptedException {
-        Path out = Files.createTempFile("ja-bench-out", ".txt");
-        Path err = Files.createTempFile("ja-bench-err", ".txt");
+    static Result run(Path workingDir, Map<String, String> environment, String... command) throws IOException, InterruptedException {
+        Path stdoutFile = Files.createTempFile("ja-bench-out", ".txt");
+        Path stderrFile = Files.createTempFile("ja-bench-err", ".txt");
         try {
-            ProcessBuilder builder = builder(cwd, env, cmd)
-                    .redirectOutput(out.toFile())
-                    .redirectError(err.toFile());
-            long start = System.nanoTime();
-            int code = builder.start().waitFor();
-            double ms = (System.nanoTime() - start) / 1e6;
-            String stdout = Files.readString(out);
-            String stderr = Files.readString(err);
-            if (code != 0) {
-                throw new IllegalStateException("Command failed (" + code + "): " + String.join(" ", cmd)
+            ProcessBuilder builder = builder(workingDir, environment, command)
+                    .redirectOutput(stdoutFile.toFile())
+                    .redirectError(stderrFile.toFile());
+            long startNanos = System.nanoTime();
+            int exitCode = builder.start().waitFor();
+            double elapsedMs = (System.nanoTime() - startNanos) / 1e6;
+            String stdout = Files.readString(stdoutFile);
+            String stderr = Files.readString(stderrFile);
+            if (exitCode != 0) {
+                throw new IllegalStateException("Command failed (" + exitCode + "): " + String.join(" ", command)
                         + "\nSTDOUT:\n" + stdout + "\nSTDERR:\n" + stderr);
             }
-            return new Result(ms, stdout, stderr);
+            return new Result(elapsedMs, stdout, stderr);
         } finally {
-            Files.deleteIfExists(out);
-            Files.deleteIfExists(err);
+            Files.deleteIfExists(stdoutFile);
+            Files.deleteIfExists(stderrFile);
         }
     }
 
-    static void runQuietly(Path cwd, Map<String, String> env, String... cmd) throws IOException, InterruptedException {
-        builder(cwd, env, cmd).redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD).start().waitFor();
+    static void runQuietly(Path workingDir, Map<String, String> environment, String... command) throws IOException, InterruptedException {
+        builder(workingDir, environment, command).redirectOutput(Redirect.DISCARD).redirectError(Redirect.DISCARD).start().waitFor();
     }
 
-    private static ProcessBuilder builder(Path cwd, Map<String, String> env, String... cmd) {
-        ProcessBuilder builder = new ProcessBuilder(cmd);
-        if (cwd != null) {
-            builder.directory(cwd.toFile());
+    private static ProcessBuilder builder(Path workingDir, Map<String, String> environment, String... command) {
+        ProcessBuilder builder = new ProcessBuilder(command);
+        if (workingDir != null) {
+            builder.directory(workingDir.toFile());
         }
-        builder.environment().putAll(env);
+        builder.environment().putAll(environment);
         return builder;
     }
 
@@ -69,13 +69,13 @@ final class Proc {
             this.process = process;
         }
 
-        static Server start(Path cwd, Map<String, String> env, String... cmd) throws IOException, InterruptedException {
-            ProcessBuilder builder = builder(cwd, env, cmd);
+        static Server start(Path workingDir, Map<String, String> environment, String... command) throws IOException, InterruptedException {
+            ProcessBuilder builder = builder(workingDir, environment, command);
             builder.environment().put("PORT", "0");
             Server server = new Server(builder.start());
             boolean listening = false;
             try {
-                server.awaitPort(cmd);
+                server.awaitPort(command);
                 listening = true;
                 return server;
             } finally {
@@ -89,26 +89,26 @@ final class Proc {
             return port;
         }
 
-        private void awaitPort(String... cmd) throws IOException, InterruptedException {
+        private void awaitPort(String... command) throws IOException, InterruptedException {
             drain(new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8)), stderr);
-            BufferedReader stdout = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
-            StringBuilder seen = new StringBuilder();
-            for (String line; (line = stdout.readLine()) != null; ) {
-                seen.append(line).append('\n');
+            BufferedReader stdoutReader = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+            StringBuilder capturedStdout = new StringBuilder();
+            for (String line; (line = stdoutReader.readLine()) != null; ) {
+                capturedStdout.append(line).append('\n');
                 Matcher matcher = LISTENING.matcher(line);
                 if (matcher.find()) {
-                    int bound = Integer.parseInt(matcher.group(1));
-                    if (bound == RESERVED_PORT) {
+                    int boundPort = Integer.parseInt(matcher.group(1));
+                    if (boundPort == RESERVED_PORT) {
                         throw new IllegalStateException("Server bound reserved port " + RESERVED_PORT);
                     }
-                    port = bound;
-                    drain(stdout, null);
+                    port = boundPort;
+                    drain(stdoutReader, null);
                     return;
                 }
             }
             process.waitFor(1, TimeUnit.SECONDS);
-            throw new IllegalStateException("Server exited before listening: " + String.join(" ", cmd)
-                    + "\nSTDOUT:\n" + seen + "\nSTDERR:\n" + stderr);
+            throw new IllegalStateException("Server exited before listening: " + String.join(" ", command)
+                    + "\nSTDOUT:\n" + capturedStdout + "\nSTDERR:\n" + stderr);
         }
 
         private static void drain(BufferedReader reader, StringBuffer sink) {
@@ -129,17 +129,17 @@ final class Proc {
         public void close() throws IOException {
             try {
                 stop();
-            } catch (InterruptedException e) {
+            } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
         }
 
         private void stop() throws IOException, InterruptedException {
-            List<ProcessHandle> tree = process.descendants().toList();
-            tree.forEach(ProcessHandle::destroy);
+            List<ProcessHandle> descendants = process.descendants().toList();
+            descendants.forEach(ProcessHandle::destroy);
             process.destroy();
             if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                tree.forEach(ProcessHandle::destroyForcibly);
+                descendants.forEach(ProcessHandle::destroyForcibly);
                 process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
             }
             // GradleDaemon starts JavaExec outside the CLI process tree, so stop the listener on our ephemeral port.
@@ -149,12 +149,12 @@ final class Proc {
         }
 
         private static void killListener(int port) throws IOException, InterruptedException {
-            Process lsof = new ProcessBuilder("lsof", "-tiTCP:" + port, "-sTCP:LISTEN")
+            Process lsofProcess = new ProcessBuilder("lsof", "-tiTCP:" + port, "-sTCP:LISTEN")
                     .redirectError(Redirect.DISCARD)
                     .start();
-            String pids = new String(lsof.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            lsof.waitFor();
-            pids.lines()
+            String pidOutput = new String(lsofProcess.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            lsofProcess.waitFor();
+            pidOutput.lines()
                     .map(String::strip)
                     .filter(pid -> !pid.isEmpty())
                     .mapToLong(Long::parseLong)

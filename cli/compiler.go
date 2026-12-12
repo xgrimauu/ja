@@ -28,23 +28,25 @@ type BuildInputs struct {
 }
 
 type CompileResult struct {
-	BuildKey    string
-	ClassesDir  string
-	MainClasses []MainCandidate
-	FileCount   int
-	CacheHit    bool
-	UsedWorker  bool
-	Diagnostics string
-	Duration    time.Duration
+	BuildKey      string
+	ClassesDir    string
+	MainClasses   []MainCandidate
+	FileCount     int
+	CompiledFiles int
+	Incremental   bool
+	CacheHit      bool
+	UsedWorker    bool
+	Diagnostics   string
+	Duration      time.Duration
 }
 
 type CompileError struct {
 	Diagnostics string
 }
 
-func (e *CompileError) Error() string {
-	if strings.TrimSpace(e.Diagnostics) != "" {
-		return strings.TrimRight(e.Diagnostics, "\n")
+func (compileErr *CompileError) Error() string {
+	if strings.TrimSpace(compileErr.Diagnostics) != "" {
+		return strings.TrimRight(compileErr.Diagnostics, "\n")
 	}
 	return "compilation failed"
 }
@@ -63,19 +65,19 @@ func collectSources(targetPath string) (sources []sourceFile, label string, isDi
 		if !strings.HasSuffix(targetPath, ".java") {
 			return nil, "", false, fmt.Errorf("%s is not a .java file", targetPath)
 		}
-		raw, err := os.ReadFile(absTarget)
+		sourceBytes, err := os.ReadFile(absTarget)
 		if err != nil {
 			return nil, "", false, err
 		}
 		name := filepath.Base(absTarget)
-		return []sourceFile{{AbsPath: absTarget, RelPath: name, Bytes: raw}}, name, false, nil
+		return []sourceFile{{AbsPath: absTarget, RelPath: name, Bytes: sourceBytes}}, name, false, nil
 	}
 
 	scanRoot := absTarget
 	var skipTopLevel map[string]bool
 	var skipExact string
-	if stdMain := filepath.Join(absTarget, "src", "main"); isExistingDir(stdMain) {
-		scanRoot = stdMain
+	if standardMainDir := filepath.Join(absTarget, "src", "main"); isExistingDir(standardMainDir) {
+		scanRoot = standardMainDir
 		skipTopLevel = map[string]bool{"resources": true}
 	} else {
 		skipTopLevel = flatRootSkipDirs()
@@ -94,21 +96,21 @@ func collectSources(targetPath string) (sources []sourceFile, label string, isDi
 }
 
 func collectMainSourcesIfPresent(projectDir string) ([]sourceFile, string, bool, error) {
-	absTarget, err := filepath.Abs(projectDir)
+	absProjectDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, "", false, err
 	}
-	label := filepath.Base(absTarget)
+	label := filepath.Base(absProjectDir)
 
-	scanRoot := absTarget
+	scanRoot := absProjectDir
 	var skipTopLevel map[string]bool
 	var skipExact string
-	if stdMain := filepath.Join(absTarget, "src", "main"); isExistingDir(stdMain) {
-		scanRoot = stdMain
+	if standardMainDir := filepath.Join(absProjectDir, "src", "main"); isExistingDir(standardMainDir) {
+		scanRoot = standardMainDir
 		skipTopLevel = map[string]bool{"resources": true}
 	} else {
 		skipTopLevel = flatRootSkipDirs()
-		skipExact = filepath.Join(absTarget, "src", "test")
+		skipExact = filepath.Join(absProjectDir, "src", "test")
 	}
 
 	collected, err := collectJavaFilesInDir(scanRoot, skipTopLevel, skipExact)
@@ -122,11 +124,11 @@ func collectMainSourcesIfPresent(projectDir string) ([]sourceFile, string, bool,
 }
 
 func collectTestSources(projectDir string) ([]sourceFile, bool, error) {
-	absTarget, err := filepath.Abs(projectDir)
+	absProjectDir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, false, err
 	}
-	testRoot := filepath.Join(absTarget, "src", "test")
+	testRoot := filepath.Join(absProjectDir, "src", "test")
 	if !isExistingDir(testRoot) {
 		return nil, false, nil
 	}
@@ -159,27 +161,27 @@ func projectResourcesDir(projectDir, scope string) string {
 	if err != nil {
 		return ""
 	}
-	resDir := filepath.Join(absDir, "src", scope, "resources")
-	if isExistingDir(resDir) {
-		return resDir
+	resourcesDir := filepath.Join(absDir, "src", scope, "resources")
+	if isExistingDir(resourcesDir) {
+		return resourcesDir
 	}
 	return ""
 }
 
 func collectJavaFilesInDir(scanRoot string, skipTopLevel map[string]bool, skipExactDir string) ([]sourceFile, error) {
 	var collected []sourceFile
-	err := filepath.WalkDir(scanRoot, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(scanRoot, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() {
+		if entry.IsDir() {
 			if path == scanRoot {
 				return nil
 			}
 			if skipExactDir != "" && path == skipExactDir {
 				return filepath.SkipDir
 			}
-			name := d.Name()
+			name := entry.Name()
 			if strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
 			}
@@ -188,21 +190,21 @@ func collectJavaFilesInDir(scanRoot string, skipTopLevel map[string]bool, skipEx
 			}
 			return nil
 		}
-		if !strings.HasSuffix(d.Name(), ".java") {
+		if !strings.HasSuffix(entry.Name(), ".java") {
 			return nil
 		}
-		rel, err := filepath.Rel(scanRoot, path)
+		relPath, err := filepath.Rel(scanRoot, path)
 		if err != nil {
 			return err
 		}
-		raw, err := os.ReadFile(path)
+		sourceBytes, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
 		collected = append(collected, sourceFile{
 			AbsPath: path,
-			RelPath: filepath.ToSlash(rel),
-			Bytes:   raw,
+			RelPath: filepath.ToSlash(relPath),
+			Bytes:   sourceBytes,
 		})
 		return nil
 	})
@@ -220,37 +222,37 @@ func isExistingDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-func compileTarget(jdk JDK, cacheDir, targetPath string, opts CompileOptions) (CompileResult, error) {
-	return compileTargetWithInputs(jdk, cacheDir, targetPath, opts, BuildInputs{})
+func compileTarget(jdk JDK, cacheDir, targetPath string, options CompileOptions) (CompileResult, error) {
+	return compileTargetWithInputs(jdk, cacheDir, targetPath, options, BuildInputs{})
 }
 
-func compileTargetWithInputs(jdk JDK, cacheDir, targetPath string, opts CompileOptions, inputs BuildInputs) (CompileResult, error) {
+func compileTargetWithInputs(jdk JDK, cacheDir, targetPath string, options CompileOptions, inputs BuildInputs) (CompileResult, error) {
 	sources, label, _, err := collectSources(targetPath)
 	if err != nil {
 		return CompileResult{}, err
 	}
-	return compileSourcesWithInputs(jdk, cacheDir, label, sources, opts, inputs, true)
+	return compileSourcesWithInputs(jdk, cacheDir, label, sources, options, inputs, true)
 }
 
-func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceFile, opts CompileOptions, inputs BuildInputs, inspectMain bool) (CompileResult, error) {
+func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceFile, options CompileOptions, inputs BuildInputs, inspectMain bool) (CompileResult, error) {
 	start := time.Now()
 
-	effectiveOpts := opts
-	if effectiveOpts.EnablePreview && effectiveOpts.Release == "" && jdk.MajorVersion > 0 {
-		effectiveOpts.Release = strconv.Itoa(jdk.MajorVersion)
+	effectiveOptions := options
+	if effectiveOptions.EnablePreview && effectiveOptions.Release == "" && jdk.MajorVersion > 0 {
+		effectiveOptions.Release = strconv.Itoa(jdk.MajorVersion)
 	}
 
 	allTokens := make([]string, 0, len(inputs.ClasspathTokens)+len(inputs.ProcessorTokens))
 	allTokens = append(allTokens, inputs.ClasspathTokens...)
 	allTokens = append(allTokens, inputs.ProcessorTokens...)
 
-	key := computeBuildKey(jdk, sources, effectiveOpts, allTokens...)
-	entryDir := buildCacheEntryDir(cacheDir, key)
+	buildKey := computeBuildKey(jdk, sources, effectiveOptions, allTokens...)
+	entryDir := buildCacheEntryDir(cacheDir, buildKey)
 
-	if !effectiveOpts.NoCache {
+	if !effectiveOptions.NoCache {
 		if meta, classesDir, ok := loadCacheEntry(entryDir); ok {
 			return CompileResult{
-				BuildKey:    key,
+				BuildKey:    buildKey,
 				ClassesDir:  classesDir,
 				MainClasses: meta.MainClasses,
 				FileCount:   len(sources),
@@ -260,99 +262,106 @@ func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceF
 		}
 	}
 
-	tmpRoot := filepath.Join(cacheDir, "tmp")
-	if err := os.MkdirAll(tmpRoot, 0o755); err != nil {
+	scopeKey := computeIncrementalScopeKey(jdk, label, sources, effectiveOptions, allTokens)
+	if incrementalResult, handled, err := tryIncrementalCompile(jdk, cacheDir, scopeKey, buildKey, entryDir, label, sources, effectiveOptions, inputs, inspectMain, start); err != nil {
+		return CompileResult{}, err
+	} else if handled {
+		return incrementalResult, nil
+	}
+
+	tempRoot := filepath.Join(cacheDir, "tmp")
+	if err := os.MkdirAll(tempRoot, 0o755); err != nil {
 		return CompileResult{}, err
 	}
-	tmpDir, err := os.MkdirTemp(tmpRoot, "build-*")
+	tempDir, err := os.MkdirTemp(tempRoot, "build-*")
 	if err != nil {
 		return CompileResult{}, err
 	}
-	defer os.RemoveAll(tmpDir)
+	defer os.RemoveAll(tempDir)
 
-	tmpClasses := filepath.Join(tmpDir, "classes")
-	if err := os.MkdirAll(tmpClasses, 0o755); err != nil {
+	tempClassesDir := filepath.Join(tempDir, "classes")
+	if err := os.MkdirAll(tempClassesDir, 0o755); err != nil {
 		return CompileResult{}, err
 	}
 
-	var genSrcDir string
+	var generatedSrcDir string
 	filePaths := make([]string, len(sources))
-	for i, src := range sources {
-		if src.AbsPath != "" {
-			filePaths[i] = src.AbsPath
+	for i, source := range sources {
+		if source.AbsPath != "" {
+			filePaths[i] = source.AbsPath
 			continue
 		}
-		if genSrcDir == "" {
-			genSrcDir, err = os.MkdirTemp(tmpRoot, "gensrc-*")
+		if generatedSrcDir == "" {
+			generatedSrcDir, err = os.MkdirTemp(tempRoot, "gensrc-*")
 			if err != nil {
 				return CompileResult{}, err
 			}
-			defer os.RemoveAll(genSrcDir)
+			defer os.RemoveAll(generatedSrcDir)
 		}
-		dest := filepath.Join(genSrcDir, filepath.FromSlash(src.RelPath))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		destPath := filepath.Join(generatedSrcDir, filepath.FromSlash(source.RelPath))
+		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 			return CompileResult{}, err
 		}
-		if err := os.WriteFile(dest, src.Bytes, 0o644); err != nil {
+		if err := os.WriteFile(destPath, source.Bytes, 0o644); err != nil {
 			return CompileResult{}, err
 		}
-		filePaths[i] = dest
+		filePaths[i] = destPath
 	}
 
-	javacOpts := []string{"-d", tmpClasses, "-encoding", "UTF-8", "-parameters"}
+	javacOptions := []string{"-d", tempClassesDir, "-encoding", "UTF-8", "-parameters"}
 	if len(inputs.Classpath) > 0 {
-		javacOpts = append(javacOpts, "-cp", strings.Join(inputs.Classpath, string(os.PathListSeparator)))
+		javacOptions = append(javacOptions, "-cp", strings.Join(inputs.Classpath, string(os.PathListSeparator)))
 	}
 	if len(inputs.ProcessorPath) > 0 {
-		tmpGen := filepath.Join(tmpDir, "generated")
-		if err := os.MkdirAll(tmpGen, 0o755); err != nil {
+		tempGeneratedDir := filepath.Join(tempDir, "generated")
+		if err := os.MkdirAll(tempGeneratedDir, 0o755); err != nil {
 			return CompileResult{}, err
 		}
-		javacOpts = append(javacOpts,
+		javacOptions = append(javacOptions,
 			"-proc:full",
 			"-processorpath", strings.Join(inputs.ProcessorPath, string(os.PathListSeparator)),
-			"-s", tmpGen,
+			"-s", tempGeneratedDir,
 		)
 	} else {
-		javacOpts = append(javacOpts, "-proc:none")
+		javacOptions = append(javacOptions, "-proc:none")
 	}
-	if effectiveOpts.Release != "" {
-		javacOpts = append(javacOpts, "--release", effectiveOpts.Release)
+	if effectiveOptions.Release != "" {
+		javacOptions = append(javacOptions, "--release", effectiveOptions.Release)
 	}
-	if effectiveOpts.EnablePreview {
-		javacOpts = append(javacOpts, "--enable-preview")
+	if effectiveOptions.EnablePreview {
+		javacOptions = append(javacOptions, "--enable-preview")
 	}
 
-	var diag string
+	var diagnostics string
 	usedWorker := false
 
-	if !effectiveOpts.NoDaemon {
-		resp, err := compileViaDaemon(jdk, cacheDir, javacOpts, filePaths)
+	if !effectiveOptions.NoDaemon {
+		response, err := compileViaDaemon(jdk, cacheDir, javacOptions, filePaths)
 		if err == nil {
 			usedWorker = true
-			diag = resp.Diagnostics
-			if !resp.OK {
-				return CompileResult{}, &CompileError{Diagnostics: diag}
+			diagnostics = response.Diagnostics
+			if !response.OK {
+				return CompileResult{}, &CompileError{Diagnostics: diagnostics}
 			}
 		} else {
-			var unavail daemonUnavailableError
-			if !errors.As(err, &unavail) {
+			var unavailableErr daemonUnavailableError
+			if !errors.As(err, &unavailableErr) {
 				return CompileResult{}, err
 			}
 		}
 	}
 
 	if !usedWorker {
-		out, err := compileDirect(jdk, javacOpts, filePaths)
-		diag = out
+		output, err := compileDirect(jdk, javacOptions, filePaths)
+		diagnostics = output
 		if err != nil {
-			return CompileResult{}, &CompileError{Diagnostics: diag}
+			return CompileResult{}, &CompileError{Diagnostics: diagnostics}
 		}
 	}
 
 	var mainClasses []MainCandidate
 	if inspectMain {
-		mainClasses, err = findMainClasses(tmpClasses)
+		mainClasses, err = findMainClasses(tempClassesDir)
 		if err != nil {
 			return CompileResult{}, fmt.Errorf("inspect compiled classes: %w", err)
 		}
@@ -362,19 +371,27 @@ func compileSourcesWithInputs(jdk JDK, cacheDir, label string, sources []sourceF
 		SourceName:  label,
 		MainClasses: mainClasses,
 	}
-	if err := commitCacheEntry(cacheDir, tmpDir, entryDir, meta, effectiveOpts.NoCache); err != nil {
+	if err := commitCacheEntry(cacheDir, tempDir, entryDir, meta, effectiveOptions.NoCache); err != nil {
 		return CompileResult{}, err
 	}
 
+	classesDir := filepath.Join(entryDir, "classes")
+	if !effectiveOptions.NoCache && scopeKey != "" && len(sources) >= 2 {
+		if incrementalState, err := buildFullIncState(buildKey, classesDir, sources); err == nil {
+			_ = saveIncState(cacheDir, scopeKey, incrementalState)
+		}
+	}
+
 	return CompileResult{
-		BuildKey:    key,
-		ClassesDir:  filepath.Join(entryDir, "classes"),
-		MainClasses: mainClasses,
-		FileCount:   len(sources),
-		CacheHit:    false,
-		UsedWorker:  usedWorker,
-		Diagnostics: diag,
-		Duration:    time.Since(start),
+		BuildKey:      buildKey,
+		ClassesDir:    classesDir,
+		MainClasses:   mainClasses,
+		FileCount:     len(sources),
+		CompiledFiles: len(sources),
+		CacheHit:      false,
+		UsedWorker:    usedWorker,
+		Diagnostics:   diagnostics,
+		Duration:      time.Since(start),
 	}, nil
 }
 
@@ -383,6 +400,6 @@ func compileDirect(jdk JDK, options, filePaths []string) (string, error) {
 	args = append(args, options...)
 	args = append(args, filePaths...)
 	cmd := exec.Command(jdk.Javac, args...)
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	output, err := cmd.CombinedOutput()
+	return string(output), err
 }

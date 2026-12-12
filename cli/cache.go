@@ -25,59 +25,59 @@ type CacheMeta struct {
 }
 
 func resolveCacheDir() (string, error) {
-	if env := os.Getenv("JA_CACHE_DIR"); env != "" {
-		if err := os.MkdirAll(env, 0o755); err != nil {
-			return "", fmt.Errorf("create JA_CACHE_DIR %q: %w", env, err)
+	if envCacheDir := os.Getenv("JA_CACHE_DIR"); envCacheDir != "" {
+		if err := os.MkdirAll(envCacheDir, 0o755); err != nil {
+			return "", fmt.Errorf("create JA_CACHE_DIR %q: %w", envCacheDir, err)
 		}
-		return env, nil
+		return envCacheDir, nil
 	}
 
-	if userCache, err := os.UserCacheDir(); err == nil && userCache != "" {
-		dir := filepath.Join(userCache, "ja")
-		if err := os.MkdirAll(dir, 0o755); err == nil {
-			return dir, nil
+	if userCacheDir, err := os.UserCacheDir(); err == nil && userCacheDir != "" {
+		cacheDir := filepath.Join(userCacheDir, "ja")
+		if err := os.MkdirAll(cacheDir, 0o755); err == nil {
+			return cacheDir, nil
 		}
 	}
 
-	fallback := filepath.Join(os.TempDir(), fmt.Sprintf("ja-cache-%d", os.Getuid()))
-	if err := os.MkdirAll(fallback, 0o755); err != nil {
-		return "", fmt.Errorf("create cache dir %q: %w", fallback, err)
+	fallbackDir := filepath.Join(os.TempDir(), fmt.Sprintf("ja-cache-%d", os.Getuid()))
+	if err := os.MkdirAll(fallbackDir, 0o755); err != nil {
+		return "", fmt.Errorf("create cache dir %q: %w", fallbackDir, err)
 	}
-	return fallback, nil
+	return fallbackDir, nil
 }
 
-func computeBuildKey(jdk JDK, sources []sourceFile, opts CompileOptions, classpathTokens ...string) string {
-	h := sha256.New()
-	writeField := func(s string) {
-		h.Write([]byte(strconv.Itoa(len(s))))
-		h.Write([]byte{':'})
-		h.Write([]byte(s))
-		h.Write([]byte{0})
+func computeBuildKey(jdk JDK, sources []sourceFile, options CompileOptions, classpathTokens ...string) string {
+	hasher := sha256.New()
+	writeField := func(value string) {
+		hasher.Write([]byte(strconv.Itoa(len(value))))
+		hasher.Write([]byte{':'})
+		hasher.Write([]byte(value))
+		hasher.Write([]byte{0})
 	}
 
 	writeField(cacheFormatVersion)
 	writeField(jdk.Fingerprint)
-	writeField(opts.Release)
-	writeField(strconv.FormatBool(opts.EnablePreview))
+	writeField(options.Release)
+	writeField(strconv.FormatBool(options.EnablePreview))
 	writeField(strconv.Itoa(len(classpathTokens)))
-	for _, tok := range classpathTokens {
-		writeField(tok)
+	for _, token := range classpathTokens {
+		writeField(token)
 	}
 	writeField(strconv.Itoa(len(sources)))
-	for _, src := range sources {
-		writeField(src.RelPath)
-		h.Write([]byte(strconv.Itoa(len(src.Bytes))))
-		h.Write([]byte{':'})
-		h.Write(src.Bytes)
-		h.Write([]byte{0})
+	for _, source := range sources {
+		writeField(source.RelPath)
+		hasher.Write([]byte(strconv.Itoa(len(source.Bytes))))
+		hasher.Write([]byte{':'})
+		hasher.Write(source.Bytes)
+		hasher.Write([]byte{0})
 	}
 
-	sum := h.Sum(nil)
+	sum := hasher.Sum(nil)
 	return hex.EncodeToString(sum[:16])
 }
 
-func buildCacheEntryDir(cacheDir, key string) string {
-	return filepath.Join(cacheDir, "builds", key)
+func buildCacheEntryDir(cacheDir, buildKey string) string {
+	return filepath.Join(cacheDir, "builds", buildKey)
 }
 
 func loadCacheEntry(entryDir string) (CacheMeta, string, bool) {
@@ -88,23 +88,23 @@ func loadCacheEntry(entryDir string) (CacheMeta, string, bool) {
 	if err != nil || !info.IsDir() {
 		return CacheMeta{}, "", false
 	}
-	raw, err := os.ReadFile(metaPath)
+	rawMeta, err := os.ReadFile(metaPath)
 	if err != nil {
 		return CacheMeta{}, "", false
 	}
 	var meta CacheMeta
-	if err := json.Unmarshal(raw, &meta); err != nil {
+	if err := json.Unmarshal(rawMeta, &meta); err != nil {
 		return CacheMeta{}, "", false
 	}
 	return meta, classesDir, true
 }
 
-func commitCacheEntry(cacheDir, tmpDir, entryDir string, meta CacheMeta, overwrite bool) error {
-	raw, err := json.Marshal(meta)
+func commitCacheEntry(cacheDir, tempDir, entryDir string, meta CacheMeta, overwrite bool) error {
+	rawMeta, err := json.Marshal(meta)
 	if err != nil {
 		return fmt.Errorf("encode cache metadata: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "meta.json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(tempDir, "meta.json"), rawMeta, 0o644); err != nil {
 		return fmt.Errorf("write cache metadata: %w", err)
 	}
 
@@ -124,9 +124,9 @@ func commitCacheEntry(cacheDir, tmpDir, entryDir string, meta CacheMeta, overwri
 		}
 	}
 
-	if err := os.Rename(tmpDir, entryDir); err != nil {
+	if err := os.Rename(tempDir, entryDir); err != nil {
 		if _, _, ok := loadCacheEntry(entryDir); ok {
-			_ = os.RemoveAll(tmpDir)
+			_ = os.RemoveAll(tempDir)
 			return nil
 		}
 		return fmt.Errorf("commit cache entry: %w", err)

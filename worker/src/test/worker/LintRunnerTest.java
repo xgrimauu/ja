@@ -9,10 +9,10 @@ import javax.tools.ToolProvider;
 class LintRunnerTest {
 
     void testUnusedDuplicateAndJavadocImports() throws Exception {
-        Path dir = Files.createTempDirectory("ja-worker-lint-");
+        Path tempDir = Files.createTempDirectory("ja-worker-lint-");
         try {
-            Path src = dir.resolve("Main.java");
-            Files.writeString(src, """
+            Path sourceFile = tempDir.resolve("Main.java");
+            Files.writeString(sourceFile, """
                     import java.time.Duration;
                     import java.util.HashMap;
                     import java.util.List;
@@ -29,30 +29,30 @@ class LintRunnerTest {
                     """);
 
             JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-            LintRunner.Result res = LintRunner.run(
+            LintRunner.Result result = LintRunner.run(
                     compiler,
                     List.of("-encoding", "UTF-8", "-Xlint:all,-processing", "-proc:none"),
                     List.of("unused-import", "wildcard-import"),
-                    List.of(src.toString()));
+                    List.of(sourceFile.toString()));
 
-            assert res.ok() : "expected ok lint result";
-            assert res.diagnostics().size() == 2 : "expected 2 diagnostics, got " + res.diagnostics();
-            assert res.diagnostics().stream().anyMatch(d -> d.rule().equals("unused-import") && d.message().equals("unused import: java.util.HashMap"))
-                    : res.diagnostics();
-            assert res.diagnostics().stream().anyMatch(d -> d.rule().equals("unused-import") && d.message().equals("duplicate import: java.util.List"))
-                    : res.diagnostics();
-            assert res.diagnostics().stream().noneMatch(d -> d.message().contains("Duration"))
-                    : res.diagnostics();
+            assert result.ok() : "expected ok lint result";
+            assert result.diagnostics().size() == 2 : "expected 2 diagnostics, got " + result.diagnostics();
+            assert result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.rule().equals("unused-import") && diagnostic.message().equals("unused import: java.util.HashMap"))
+                    : result.diagnostics();
+            assert result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.rule().equals("unused-import") && diagnostic.message().equals("duplicate import: java.util.List"))
+                    : result.diagnostics();
+            assert result.diagnostics().stream().noneMatch(diagnostic -> diagnostic.message().contains("Duration"))
+                    : result.diagnostics();
         } finally {
-            deleteQuietly(dir);
+            deleteQuietly(tempDir);
         }
     }
 
     void testWildcardAndJavacXlintWarnings() throws Exception {
-        Path dir = Files.createTempDirectory("ja-worker-wild-");
+        Path tempDir = Files.createTempDirectory("ja-worker-wild-");
         try {
-            Path src = dir.resolve("Wild.java");
-            Files.writeString(src, """
+            Path sourceFile = tempDir.resolve("Wild.java");
+            Files.writeString(sourceFile, """
                     import java.util.*;
 
                     public class Wild {
@@ -63,26 +63,26 @@ class LintRunnerTest {
                     """);
 
             JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
-            LintRunner.Result res = LintRunner.run(
+            LintRunner.Result result = LintRunner.run(
                     compiler,
                     List.of("-encoding", "UTF-8", "-Xlint:all,-processing", "-proc:none"),
                     List.of("unused-import", "wildcard-import"),
-                    List.of(src.toString()));
+                    List.of(sourceFile.toString()));
 
-            assert res.ok() : "expected ok lint result";
-            assert res.diagnostics().stream().anyMatch(d -> d.rule().equals("rawtypes")) : res.diagnostics();
-            assert res.diagnostics().stream().anyMatch(d -> d.rule().equals("wildcard-import") && d.message().equals("wildcard import: java.util.*"))
-                    : res.diagnostics();
+            assert result.ok() : "expected ok lint result";
+            assert result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.rule().equals("rawtypes")) : result.diagnostics();
+            assert result.diagnostics().stream().anyMatch(diagnostic -> diagnostic.rule().equals("wildcard-import") && diagnostic.message().equals("wildcard import: java.util.*"))
+                    : result.diagnostics();
         } finally {
-            deleteQuietly(dir);
+            deleteQuietly(tempDir);
         }
     }
 
-    private static void deleteQuietly(Path dir) throws Exception {
-        try (var walk = Files.walk(dir)) {
-            walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+    private static void deleteQuietly(Path directory) throws Exception {
+        try (var paths = Files.walk(directory)) {
+            paths.sorted((first, second) -> second.compareTo(first)).forEach(path -> {
                 try {
-                    Files.deleteIfExists(p);
+                    Files.deleteIfExists(path);
                 } catch (Exception ignored) {
                 }
             });

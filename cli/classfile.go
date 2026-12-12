@@ -2,7 +2,9 @@ package main
 
 import (
 	"archive/zip"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -61,54 +64,751 @@ type byteReader struct {
 	pos  int
 }
 
-func (r *byteReader) u1() (byte, error) {
-	if r.pos+1 > len(r.data) {
+func (reader *byteReader) u1() (byte, error) {
+	if reader.pos+1 > len(reader.data) {
 		return 0, errors.New("unexpected end of class file")
 	}
-	v := r.data[r.pos]
-	r.pos++
-	return v, nil
+	value := reader.data[reader.pos]
+	reader.pos++
+	return value, nil
 }
 
-func (r *byteReader) u2() (uint16, error) {
-	if r.pos+2 > len(r.data) {
+func (reader *byteReader) u2() (uint16, error) {
+	if reader.pos+2 > len(reader.data) {
 		return 0, errors.New("unexpected end of class file")
 	}
-	v := binary.BigEndian.Uint16(r.data[r.pos : r.pos+2])
-	r.pos += 2
-	return v, nil
+	value := binary.BigEndian.Uint16(reader.data[reader.pos : reader.pos+2])
+	reader.pos += 2
+	return value, nil
 }
 
-func (r *byteReader) u4() (uint32, error) {
-	if r.pos+4 > len(r.data) {
+func (reader *byteReader) u4() (uint32, error) {
+	if reader.pos+4 > len(reader.data) {
 		return 0, errors.New("unexpected end of class file")
 	}
-	v := binary.BigEndian.Uint32(r.data[r.pos : r.pos+4])
-	r.pos += 4
-	return v, nil
+	value := binary.BigEndian.Uint32(reader.data[reader.pos : reader.pos+4])
+	reader.pos += 4
+	return value, nil
 }
 
-func (r *byteReader) skip(n int) error {
-	if n < 0 || r.pos+n > len(r.data) {
+func (reader *byteReader) skip(count int) error {
+	if count < 0 || reader.pos+count > len(reader.data) {
 		return errors.New("unexpected end of class file")
 	}
-	r.pos += n
+	reader.pos += count
 	return nil
 }
 
-func (r *byteReader) bytes(n int) ([]byte, error) {
-	if n < 0 || r.pos+n > len(r.data) {
+func (reader *byteReader) bytes(count int) ([]byte, error) {
+	if count < 0 || reader.pos+count > len(reader.data) {
 		return nil, errors.New("unexpected end of class file")
 	}
-	out := r.data[r.pos : r.pos+n]
-	r.pos += n
-	return out, nil
+	slice := reader.data[reader.pos : reader.pos+count]
+	reader.pos += count
+	return slice, nil
+}
+
+type classABIInfo struct {
+	BinaryName     string
+	SourceFile     string
+	ABIHash        string
+	AnnotationHash string
+	Refs           []string
+}
+
+type constPool struct {
+	utf8       []string
+	classIdx   []uint16
+	stringIdx  []uint16
+	consts     []string
+	ntDescIdx  []uint16
+}
+
+func (pool *constPool) utf8At(index uint16) string {
+	if int(index) < len(pool.utf8) {
+		return pool.utf8[index]
+	}
+	return ""
+}
+
+func (pool *constPool) className(index uint16) string {
+	if int(index) >= len(pool.classIdx) {
+		return ""
+	}
+	return strings.ReplaceAll(pool.utf8At(pool.classIdx[index]), "/", ".")
+}
+
+func (pool *constPool) constValue(index uint16) string {
+	if int(index) < len(pool.consts) && pool.consts[index] != "" {
+		return pool.consts[index]
+	}
+	if int(index) < len(pool.stringIdx) && pool.stringIdx[index] != 0 {
+		return "S:" + pool.utf8At(pool.stringIdx[index])
+	}
+	if int(index) < len(pool.utf8) && pool.utf8[index] != "" {
+		return "U:" + pool.utf8[index]
+	}
+	return ""
+}
+
+func parseClassABI(data []byte) (classABIInfo, error) {
+	reader := byteReader{data: data}
+
+	magic, err := reader.u4()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	if magic != classMagic {
+		return classABIInfo{}, fmt.Errorf("invalid class file magic: 0x%08x", magic)
+	}
+	if err := reader.skip(4); err != nil { // minor, major
+		return classABIInfo{}, err
+	}
+
+	poolCount, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	if poolCount == 0 {
+		return classABIInfo{}, errors.New("invalid constant pool count 0")
+	}
+
+	pool := constPool{
+		utf8:      make([]string, poolCount),
+		classIdx:  make([]uint16, poolCount),
+		stringIdx: make([]uint16, poolCount),
+		consts:    make([]string, poolCount),
+	}
+
+	for i := 1; i < int(poolCount); i++ {
+		tag, err := reader.u1()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		switch tag {
+		case 1: // CONSTANT_Utf8
+			length, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			raw, err := reader.bytes(int(length))
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.utf8[i] = string(raw)
+		case 3: // CONSTANT_Integer
+			value, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.consts[i] = "I:" + strconv.FormatInt(int64(int32(value)), 10)
+		case 4: // CONSTANT_Float
+			bits, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.consts[i] = fmt.Sprintf("F:%08x", bits)
+		case 5: // CONSTANT_Long
+			high, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			low, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			value := (int64(high) << 32) | int64(low)
+			pool.consts[i] = "J:" + strconv.FormatInt(value, 10)
+			i++
+		case 6: // CONSTANT_Double
+			high, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			low, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.consts[i] = fmt.Sprintf("D:%08x%08x", high, low)
+			i++
+		case 7: // CONSTANT_Class
+			nameIndex, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.classIdx[i] = nameIndex
+		case 8: // CONSTANT_String
+			stringIndex, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.stringIdx[i] = stringIndex
+		case 9, 10, 11, 17, 18:
+			if err := reader.skip(4); err != nil {
+				return classABIInfo{}, err
+			}
+		case 12: // CONSTANT_NameAndType
+			if err := reader.skip(2); err != nil {
+				return classABIInfo{}, err
+			}
+			descIndex, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			pool.ntDescIdx = append(pool.ntDescIdx, descIndex)
+		case 15: // CONSTANT_MethodHandle
+			if err := reader.skip(3); err != nil {
+				return classABIInfo{}, err
+			}
+		case 16, 19, 20:
+			if err := reader.skip(2); err != nil {
+				return classABIInfo{}, err
+			}
+		default:
+			return classABIInfo{}, fmt.Errorf("unknown constant pool tag %d at index %d", tag, i)
+		}
+	}
+
+	refsSet := make(map[string]struct{})
+	addClassRef := func(internalName string) {
+		for strings.HasPrefix(internalName, "[") {
+			internalName = internalName[1:]
+		}
+		if strings.HasPrefix(internalName, "L") && strings.HasSuffix(internalName, ";") {
+			internalName = internalName[1 : len(internalName)-1]
+		}
+		if internalName == "" || len(internalName) == 1 {
+			return
+		}
+		refsSet[strings.ReplaceAll(internalName, "/", ".")] = struct{}{}
+	}
+	for _, nameIndex := range pool.classIdx {
+		if nameIndex != 0 {
+			addClassRef(pool.utf8At(nameIndex))
+		}
+	}
+	for _, descIndex := range pool.ntDescIdx {
+		extractDescriptorRefs(pool.utf8At(descIndex), refsSet)
+	}
+
+	classFlags, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	thisClass, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	binaryName := pool.className(thisClass)
+	if binaryName == "" {
+		return classABIInfo{}, fmt.Errorf("invalid this_class index %d", thisClass)
+	}
+	superClass, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	superName := ""
+	if superClass != 0 {
+		superName = pool.className(superClass)
+	}
+
+	interfaceCount, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	interfaces := make([]string, 0, interfaceCount)
+	for i := 0; i < int(interfaceCount); i++ {
+		ifaceIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		interfaces = append(interfaces, pool.className(ifaceIndex))
+	}
+
+	var allAnnotations []string
+
+	// Fields.
+	fieldCount, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	var fieldABIs []string
+	for i := 0; i < int(fieldCount); i++ {
+		fieldFlags, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		fieldNameIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		fieldDescIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		fieldName := pool.utf8At(fieldNameIndex)
+		fieldDesc := pool.utf8At(fieldDescIndex)
+		extractDescriptorRefs(fieldDesc, refsSet)
+
+		var fieldSignature, fieldConstValue string
+		var fieldAnnotations []string
+		attrCount, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		for j := 0; j < int(attrCount); j++ {
+			attrNameIndex, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrLength, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrBytes, err := reader.bytes(int(attrLength))
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrName := pool.utf8At(attrNameIndex)
+			switch attrName {
+			case "ConstantValue":
+				if len(attrBytes) == 2 {
+					fieldConstValue = pool.constValue(binary.BigEndian.Uint16(attrBytes))
+				}
+			case "Signature":
+				if len(attrBytes) == 2 {
+					fieldSignature = pool.utf8At(binary.BigEndian.Uint16(attrBytes))
+					extractDescriptorRefs(fieldSignature, refsSet)
+				}
+			case "RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations":
+				annotations, err := decodeAnnotationsAttr(attrBytes, &pool, refsSet)
+				if err == nil {
+					for _, annotation := range annotations {
+						fieldAnnotations = append(fieldAnnotations, attrName+":"+annotation)
+						allAnnotations = append(allAnnotations, "F:"+fieldName+":"+attrName+":"+annotation)
+					}
+				}
+			}
+		}
+
+		if fieldFlags&accPrivate != 0 {
+			continue
+		}
+		sort.Strings(fieldAnnotations)
+		fieldABIs = append(fieldABIs, fmt.Sprintf("F:%d:%s:%s:%s:%s:%s", fieldFlags, fieldName, fieldDesc, fieldSignature, fieldConstValue, strings.Join(fieldAnnotations, ",")))
+	}
+
+	// Methods.
+	methodCount, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	var methodABIs []string
+	for i := 0; i < int(methodCount); i++ {
+		methodFlags, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		methodNameIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		methodDescIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		methodName := pool.utf8At(methodNameIndex)
+		methodDesc := pool.utf8At(methodDescIndex)
+		extractDescriptorRefs(methodDesc, refsSet)
+
+		var methodSignature, methodAnnotationDefault string
+		var methodExceptions, methodParams, methodAnnotations []string
+		attrCount, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		for j := 0; j < int(attrCount); j++ {
+			attrNameIndex, err := reader.u2()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrLength, err := reader.u4()
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrBytes, err := reader.bytes(int(attrLength))
+			if err != nil {
+				return classABIInfo{}, err
+			}
+			attrName := pool.utf8At(attrNameIndex)
+			switch attrName {
+			case "Signature":
+				if len(attrBytes) == 2 {
+					methodSignature = pool.utf8At(binary.BigEndian.Uint16(attrBytes))
+					extractDescriptorRefs(methodSignature, refsSet)
+				}
+			case "Exceptions":
+				attrReader := byteReader{data: attrBytes}
+				if exceptionCount, err := attrReader.u2(); err == nil {
+					for excIdx := 0; excIdx < int(exceptionCount); excIdx++ {
+						if classIndex, err := attrReader.u2(); err == nil {
+							exceptionClass := pool.className(classIndex)
+							methodExceptions = append(methodExceptions, exceptionClass)
+							refsSet[exceptionClass] = struct{}{}
+						}
+					}
+				}
+			case "MethodParameters":
+				attrReader := byteReader{data: attrBytes}
+				if paramCount, err := attrReader.u1(); err == nil {
+					for paramIdx := 0; paramIdx < int(paramCount); paramIdx++ {
+						paramNameIndex, nameErr := attrReader.u2()
+						paramFlags, flagsErr := attrReader.u2()
+						if nameErr != nil || flagsErr != nil {
+							break
+						}
+						methodParams = append(methodParams, fmt.Sprintf("%s#%d", pool.utf8At(paramNameIndex), paramFlags))
+					}
+				}
+			case "AnnotationDefault":
+				attrReader := byteReader{data: attrBytes}
+				if defaultValue, err := decodeElementValue(&attrReader, &pool, refsSet); err == nil {
+					methodAnnotationDefault = defaultValue
+				}
+			case "RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations":
+				annotations, err := decodeAnnotationsAttr(attrBytes, &pool, refsSet)
+				if err == nil {
+					for _, annotation := range annotations {
+						methodAnnotations = append(methodAnnotations, attrName+":"+annotation)
+						allAnnotations = append(allAnnotations, "M:"+methodName+methodDesc+":"+attrName+":"+annotation)
+					}
+				}
+			case "RuntimeVisibleParameterAnnotations", "RuntimeInvisibleParameterAnnotations":
+				attrReader := byteReader{data: attrBytes}
+				if paramCount, err := attrReader.u1(); err == nil {
+					for paramIdx := 0; paramIdx < int(paramCount); paramIdx++ {
+						if annotationCount, err := attrReader.u2(); err == nil {
+							for annIdx := 0; annIdx < int(annotationCount); annIdx++ {
+								if annotation, err := decodeAnnotation(&attrReader, &pool, refsSet); err == nil {
+									entry := fmt.Sprintf("%s[%d]:%s", attrName, paramIdx, annotation)
+									methodAnnotations = append(methodAnnotations, entry)
+									allAnnotations = append(allAnnotations, "M:"+methodName+methodDesc+":"+entry)
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		if methodFlags&accPrivate != 0 || methodName == "<clinit>" {
+			continue
+		}
+		sort.Strings(methodExceptions)
+		sort.Strings(methodAnnotations)
+		methodABIs = append(methodABIs, fmt.Sprintf("M:%d:%s:%s:%s:%s:%s:%s:%s",
+			methodFlags, methodName, methodDesc, methodSignature,
+			strings.Join(methodExceptions, ","),
+			strings.Join(methodParams, ","),
+			methodAnnotationDefault,
+			strings.Join(methodAnnotations, ","),
+		))
+	}
+
+	// Class attributes.
+	var sourceFile, classSignature string
+	var classAnnotations, innerClasses, permittedSubclasses, recordComponents []string
+	classAttrCount, err := reader.u2()
+	if err != nil {
+		return classABIInfo{}, err
+	}
+	for i := 0; i < int(classAttrCount); i++ {
+		attrNameIndex, err := reader.u2()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		attrLength, err := reader.u4()
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		attrBytes, err := reader.bytes(int(attrLength))
+		if err != nil {
+			return classABIInfo{}, err
+		}
+		attrName := pool.utf8At(attrNameIndex)
+		switch attrName {
+		case "SourceFile":
+			if len(attrBytes) == 2 {
+				sourceFile = pool.utf8At(binary.BigEndian.Uint16(attrBytes))
+			}
+		case "Signature":
+			if len(attrBytes) == 2 {
+				classSignature = pool.utf8At(binary.BigEndian.Uint16(attrBytes))
+				extractDescriptorRefs(classSignature, refsSet)
+			}
+		case "RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations":
+			annotations, err := decodeAnnotationsAttr(attrBytes, &pool, refsSet)
+			if err == nil {
+				for _, annotation := range annotations {
+					classAnnotations = append(classAnnotations, attrName+":"+annotation)
+					allAnnotations = append(allAnnotations, "C:"+attrName+":"+annotation)
+				}
+			}
+		case "InnerClasses":
+			attrReader := byteReader{data: attrBytes}
+			if innerCount, err := attrReader.u2(); err == nil {
+				for j := 0; j < int(innerCount); j++ {
+					innerIndex, innerErr := attrReader.u2()
+					outerIndex, outerErr := attrReader.u2()
+					nameIndex, nameErr := attrReader.u2()
+					innerFlags, flagsErr := attrReader.u2()
+					if innerErr != nil || outerErr != nil || nameErr != nil || flagsErr != nil {
+						break
+					}
+					// Include only named, non-private inner classes declared on or equal to this class.
+					if nameIndex == 0 || innerFlags&accPrivate != 0 {
+						continue
+					}
+					innerName := pool.className(innerIndex)
+					outerName := ""
+					if outerIndex != 0 {
+						outerName = pool.className(outerIndex)
+					}
+					if innerName == binaryName || outerName == binaryName {
+						innerClasses = append(innerClasses, fmt.Sprintf("%s:%s:%s:%d", innerName, outerName, pool.utf8At(nameIndex), innerFlags))
+					}
+				}
+			}
+		case "PermittedSubclasses":
+			attrReader := byteReader{data: attrBytes}
+			if subclassCount, err := attrReader.u2(); err == nil {
+				for j := 0; j < int(subclassCount); j++ {
+					if classIndex, err := attrReader.u2(); err == nil {
+						subclassName := pool.className(classIndex)
+						permittedSubclasses = append(permittedSubclasses, subclassName)
+						refsSet[subclassName] = struct{}{}
+					}
+				}
+			}
+		case "Record":
+			attrReader := byteReader{data: attrBytes}
+			if componentCount, err := attrReader.u2(); err == nil {
+				for j := 0; j < int(componentCount); j++ {
+					compNameIndex, nameErr := attrReader.u2()
+					compDescIndex, descErr := attrReader.u2()
+					compAttrCount, attrCountErr := attrReader.u2()
+					if nameErr != nil || descErr != nil || attrCountErr != nil {
+						break
+					}
+					compName := pool.utf8At(compNameIndex)
+					compDesc := pool.utf8At(compDescIndex)
+					extractDescriptorRefs(compDesc, refsSet)
+					var compSignature string
+					var compAnnotations []string
+					for compAttrIdx := 0; compAttrIdx < int(compAttrCount); compAttrIdx++ {
+						compAttrNameIndex, attrNameErr := attrReader.u2()
+						compAttrLength, attrLenErr := attrReader.u4()
+						if attrNameErr != nil || attrLenErr != nil {
+							break
+						}
+						compAttrBytes, err := attrReader.bytes(int(compAttrLength))
+						if err != nil {
+							break
+						}
+						compAttrName := pool.utf8At(compAttrNameIndex)
+						switch compAttrName {
+						case "Signature":
+							if len(compAttrBytes) == 2 {
+								compSignature = pool.utf8At(binary.BigEndian.Uint16(compAttrBytes))
+								extractDescriptorRefs(compSignature, refsSet)
+							}
+						case "RuntimeVisibleAnnotations", "RuntimeInvisibleAnnotations":
+							if annotations, err := decodeAnnotationsAttr(compAttrBytes, &pool, refsSet); err == nil {
+								for _, annotation := range annotations {
+									compAnnotations = append(compAnnotations, compAttrName+":"+annotation)
+									allAnnotations = append(allAnnotations, "R:"+compName+":"+compAttrName+":"+annotation)
+								}
+							}
+						}
+					}
+					sort.Strings(compAnnotations)
+					recordComponents = append(recordComponents, fmt.Sprintf("%s:%s:%s:%s", compName, compDesc, compSignature, strings.Join(compAnnotations, ",")))
+				}
+			}
+		}
+	}
+
+	sort.Strings(fieldABIs)
+	sort.Strings(methodABIs)
+	sort.Strings(classAnnotations)
+	sort.Strings(innerClasses)
+	sort.Strings(permittedSubclasses)
+	sort.Strings(allAnnotations)
+
+	abiHasher := sha256.New()
+	writePart := func(part string) {
+		abiHasher.Write([]byte(strconv.Itoa(len(part))))
+		abiHasher.Write([]byte{':'})
+		abiHasher.Write([]byte(part))
+		abiHasher.Write([]byte{0})
+	}
+	writePart(fmt.Sprintf("C:%d:%s:%s", classFlags, binaryName, superName))
+	writePart(strings.Join(interfaces, ","))
+	writePart(classSignature)
+	writePart(strings.Join(classAnnotations, ";"))
+	writePart(strings.Join(innerClasses, ";"))
+	writePart(strings.Join(permittedSubclasses, ","))
+	writePart(strings.Join(recordComponents, ";"))
+	for _, fieldABI := range fieldABIs {
+		writePart(fieldABI)
+	}
+	for _, methodABI := range methodABIs {
+		writePart(methodABI)
+	}
+
+	annotationHasher := sha256.New()
+	for _, annotation := range allAnnotations {
+		annotationHasher.Write([]byte(annotation))
+		annotationHasher.Write([]byte{0})
+	}
+
+	delete(refsSet, binaryName)
+	refs := make([]string, 0, len(refsSet))
+	for ref := range refsSet {
+		refs = append(refs, ref)
+	}
+	sort.Strings(refs)
+
+	return classABIInfo{
+		BinaryName:     binaryName,
+		SourceFile:     sourceFile,
+		ABIHash:        hex.EncodeToString(abiHasher.Sum(nil)[:16]),
+		AnnotationHash: hex.EncodeToString(annotationHasher.Sum(nil)[:16]),
+		Refs:           refs,
+	}, nil
+}
+
+func decodeAnnotationsAttr(data []byte, pool *constPool, refs map[string]struct{}) ([]string, error) {
+	reader := byteReader{data: data}
+	count, err := reader.u2()
+	if err != nil {
+		return nil, err
+	}
+	annotations := make([]string, 0, count)
+	for i := 0; i < int(count); i++ {
+		annotation, err := decodeAnnotation(&reader, pool, refs)
+		if err != nil {
+			return nil, err
+		}
+		annotations = append(annotations, annotation)
+	}
+	sort.Strings(annotations)
+	return annotations, nil
+}
+
+func decodeAnnotation(reader *byteReader, pool *constPool, refs map[string]struct{}) (string, error) {
+	typeIndex, err := reader.u2()
+	if err != nil {
+		return "", err
+	}
+	typeDesc := pool.utf8At(typeIndex)
+	extractDescriptorRefs(typeDesc, refs)
+	numPairs, err := reader.u2()
+	if err != nil {
+		return "", err
+	}
+	pairs := make([]string, 0, numPairs)
+	for i := 0; i < int(numPairs); i++ {
+		nameIndex, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		value, err := decodeElementValue(reader, pool, refs)
+		if err != nil {
+			return "", err
+		}
+		pairs = append(pairs, pool.utf8At(nameIndex)+"="+value)
+	}
+	sort.Strings(pairs)
+	return "@" + typeDesc + "(" + strings.Join(pairs, ",") + ")", nil
+}
+
+func decodeElementValue(reader *byteReader, pool *constPool, refs map[string]struct{}) (string, error) {
+	tag, err := reader.u1()
+	if err != nil {
+		return "", err
+	}
+	switch tag {
+	case 'B', 'C', 'D', 'F', 'I', 'J', 'S', 'Z', 's':
+		constIndex, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		return string(tag) + ":" + pool.constValue(constIndex), nil
+	case 'e':
+		typeIndex, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		constNameIndex, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		typeDesc := pool.utf8At(typeIndex)
+		extractDescriptorRefs(typeDesc, refs)
+		return "e:" + typeDesc + "." + pool.utf8At(constNameIndex), nil
+	case 'c':
+		classInfoIndex, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		classDesc := pool.utf8At(classInfoIndex)
+		extractDescriptorRefs(classDesc, refs)
+		return "c:" + classDesc, nil
+	case '@':
+		return decodeAnnotation(reader, pool, refs)
+	case '[':
+		valueCount, err := reader.u2()
+		if err != nil {
+			return "", err
+		}
+		values := make([]string, 0, valueCount)
+		for i := 0; i < int(valueCount); i++ {
+			elemValue, err := decodeElementValue(reader, pool, refs)
+			if err != nil {
+				return "", err
+			}
+			values = append(values, elemValue)
+		}
+		return "[" + strings.Join(values, ",") + "]", nil
+	default:
+		return "", fmt.Errorf("unknown annotation element_value tag %q", tag)
+	}
+}
+
+func extractDescriptorRefs(descriptor string, refs map[string]struct{}) {
+	for i := 0; i < len(descriptor); i++ {
+		if descriptor[i] != 'L' {
+			continue
+		}
+		end := i + 1
+		for end < len(descriptor) && descriptor[end] != ';' && descriptor[end] != '<' {
+			end++
+		}
+		if end > i+1 && end < len(descriptor) {
+			className := descriptor[i+1 : end]
+			if strings.ContainsRune(className, '/') || !strings.ContainsAny(className, "()[") {
+				refs[strings.ReplaceAll(className, "/", ".")] = struct{}{}
+			}
+		}
+		i = end
+	}
 }
 
 func parseClassFile(data []byte) (classInfo, error) {
-	r := byteReader{data: data}
+	reader := byteReader{data: data}
 
-	magic, err := r.u4()
+	magic, err := reader.u4()
 	if err != nil {
 		return classInfo{}, err
 	}
@@ -116,72 +816,72 @@ func parseClassFile(data []byte) (classInfo, error) {
 		return classInfo{}, fmt.Errorf("invalid class file magic: 0x%08x", magic)
 	}
 
-	if err := r.skip(2); err != nil { // minor_version
+	if err := reader.skip(2); err != nil { // minor_version
 		return classInfo{}, err
 	}
-	majorVersion, err := r.u2()
+	majorVersion, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
 
-	cpCount, err := r.u2()
+	poolCount, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
-	if cpCount == 0 {
+	if poolCount == 0 {
 		return classInfo{}, errors.New("invalid constant pool count 0")
 	}
 
-	utf8Pool := make([]string, cpCount)
-	classNameIndex := make([]uint16, cpCount)
-	var nameAndTypeDescIdx []uint16
+	utf8Pool := make([]string, poolCount)
+	classNameIndex := make([]uint16, poolCount)
+	var nameAndTypeDescIndices []uint16
 
-	for i := 1; i < int(cpCount); i++ {
-		tag, err := r.u1()
+	for i := 1; i < int(poolCount); i++ {
+		tag, err := reader.u1()
 		if err != nil {
 			return classInfo{}, err
 		}
 		switch tag {
 		case 1: // CONSTANT_Utf8
-			n, err := r.u2()
+			length, err := reader.u2()
 			if err != nil {
 				return classInfo{}, err
 			}
-			raw, err := r.bytes(int(n))
+			raw, err := reader.bytes(int(length))
 			if err != nil {
 				return classInfo{}, err
 			}
 			utf8Pool[i] = string(raw)
 		case 3, 4, 9, 10, 11, 17, 18:
-			if err := r.skip(4); err != nil {
+			if err := reader.skip(4); err != nil {
 				return classInfo{}, err
 			}
 		case 12: // CONSTANT_NameAndType
-			if err := r.skip(2); err != nil { // name_index
+			if err := reader.skip(2); err != nil { // name_index
 				return classInfo{}, err
 			}
-			descIdx, err := r.u2()
+			descIndex, err := reader.u2()
 			if err != nil {
 				return classInfo{}, err
 			}
-			nameAndTypeDescIdx = append(nameAndTypeDescIdx, descIdx)
+			nameAndTypeDescIndices = append(nameAndTypeDescIndices, descIndex)
 		case 5, 6: // CONSTANT_Long, CONSTANT_Double take 2 entries
-			if err := r.skip(8); err != nil {
+			if err := reader.skip(8); err != nil {
 				return classInfo{}, err
 			}
 			i++
 		case 7: // CONSTANT_Class
-			idx, err := r.u2()
+			nameIndex, err := reader.u2()
 			if err != nil {
 				return classInfo{}, err
 			}
-			classNameIndex[i] = idx
+			classNameIndex[i] = nameIndex
 		case 8, 16, 19, 20:
-			if err := r.skip(2); err != nil {
+			if err := reader.skip(2); err != nil {
 				return classInfo{}, err
 			}
 		case 15: // CONSTANT_MethodHandle
-			if err := r.skip(3); err != nil {
+			if err := reader.skip(3); err != nil {
 				return classInfo{}, err
 			}
 		default:
@@ -190,63 +890,63 @@ func parseClassFile(data []byte) (classInfo, error) {
 	}
 
 	usesReflection := false
-	for _, idx := range classNameIndex {
-		if idx > 0 && int(idx) < len(utf8Pool) && strings.HasPrefix(utf8Pool[idx], "java/lang/reflect/") {
+	for _, nameIndex := range classNameIndex {
+		if nameIndex > 0 && int(nameIndex) < len(utf8Pool) && strings.HasPrefix(utf8Pool[nameIndex], "java/lang/reflect/") {
 			usesReflection = true
 			break
 		}
 	}
 	if !usesReflection {
-		for _, idx := range nameAndTypeDescIdx {
-			if idx > 0 && int(idx) < len(utf8Pool) && strings.Contains(utf8Pool[idx], "Ljava/lang/reflect/") {
+		for _, descIndex := range nameAndTypeDescIndices {
+			if descIndex > 0 && int(descIndex) < len(utf8Pool) && strings.Contains(utf8Pool[descIndex], "Ljava/lang/reflect/") {
 				usesReflection = true
 				break
 			}
 		}
 	}
 
-	classFlags, err := r.u2()
+	classFlags, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
-	thisClass, err := r.u2()
+	thisClass, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
 	if int(thisClass) >= len(classNameIndex) {
 		return classInfo{}, fmt.Errorf("invalid this_class index %d", thisClass)
 	}
-	nameIdx := classNameIndex[thisClass]
-	if int(nameIdx) >= len(utf8Pool) || utf8Pool[nameIdx] == "" {
-		return classInfo{}, fmt.Errorf("invalid class name index %d", nameIdx)
+	thisNameIndex := classNameIndex[thisClass]
+	if int(thisNameIndex) >= len(utf8Pool) || utf8Pool[thisNameIndex] == "" {
+		return classInfo{}, fmt.Errorf("invalid class name index %d", thisNameIndex)
 	}
-	binaryName := strings.ReplaceAll(utf8Pool[nameIdx], "/", ".")
+	binaryName := strings.ReplaceAll(utf8Pool[thisNameIndex], "/", ".")
 
-	if err := r.skip(2); err != nil { // super_class
+	if err := reader.skip(2); err != nil { // super_class
 		return classInfo{}, err
 	}
-	ifacesCount, err := r.u2()
+	interfaceCount, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
-	if err := r.skip(int(ifacesCount) * 2); err != nil {
+	if err := reader.skip(int(interfaceCount) * 2); err != nil {
 		return classInfo{}, err
 	}
 
-	fieldsCount, err := r.u2()
+	fieldCount, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
-	for i := 0; i < int(fieldsCount); i++ {
-		if err := r.skip(6); err != nil {
+	for i := 0; i < int(fieldCount); i++ {
+		if err := reader.skip(6); err != nil {
 			return classInfo{}, err
 		}
-		if err := skipAttributes(&r); err != nil {
+		if err := skipAttributes(&reader); err != nil {
 			return classInfo{}, err
 		}
 	}
 
-	methodsCount, err := r.u2()
+	methodCount, err := reader.u2()
 	if err != nil {
 		return classInfo{}, err
 	}
@@ -256,51 +956,51 @@ func parseClassFile(data []byte) (classInfo, error) {
 	hasAccessibleNoArgCtr := false
 	var rawTestMethods []parsedTestMethod
 
-	for i := 0; i < int(methodsCount); i++ {
-		mFlags, err := r.u2()
+	for i := 0; i < int(methodCount); i++ {
+		methodFlags, err := reader.u2()
 		if err != nil {
 			return classInfo{}, err
 		}
-		mNameIdx, err := r.u2()
+		methodNameIndex, err := reader.u2()
 		if err != nil {
 			return classInfo{}, err
 		}
-		mDescIdx, err := r.u2()
+		methodDescIndex, err := reader.u2()
 		if err != nil {
 			return classInfo{}, err
 		}
-		if err := skipAttributes(&r); err != nil {
+		if err := skipAttributes(&reader); err != nil {
 			return classInfo{}, err
 		}
 
-		if int(mNameIdx) >= len(utf8Pool) || int(mDescIdx) >= len(utf8Pool) {
+		if int(methodNameIndex) >= len(utf8Pool) || int(methodDescIndex) >= len(utf8Pool) {
 			continue
 		}
-		name := utf8Pool[mNameIdx]
-		desc := utf8Pool[mDescIdx]
+		methodName := utf8Pool[methodNameIndex]
+		methodDesc := utf8Pool[methodDescIndex]
 
-		if name == "<init>" && desc == "()V" && mFlags&(accPrivate|accSynthetic) == 0 {
+		if methodName == "<init>" && methodDesc == "()V" && methodFlags&(accPrivate|accSynthetic) == 0 {
 			hasAccessibleNoArgCtr = true
 			continue
 		}
 
-		if mFlags&(accPrivate|accAbstract|accSynthetic|accBridge) != 0 {
+		if methodFlags&(accPrivate|accAbstract|accSynthetic|accBridge) != 0 {
 			continue
 		}
 
-		isStatic := mFlags&accStatic != 0
-		isPublic := mFlags&accPublic != 0
+		isStatic := methodFlags&accStatic != 0
+		isPublic := methodFlags&accPublic != 0
 
-		if name == "main" {
+		if methodName == "main" {
 			rank := 0
 			switch {
-			case isPublic && isStatic && desc == "([Ljava/lang/String;)V":
+			case isPublic && isStatic && methodDesc == "([Ljava/lang/String;)V":
 				rank = 4
-			case isStatic && desc == "([Ljava/lang/String;)V":
+			case isStatic && methodDesc == "([Ljava/lang/String;)V":
 				rank = 3
-			case isStatic && desc == "()V":
+			case isStatic && methodDesc == "()V":
 				rank = 2
-			case !isStatic && canRunInstanceMain && (desc == "([Ljava/lang/String;)V" || desc == "()V"):
+			case !isStatic && canRunInstanceMain && (methodDesc == "([Ljava/lang/String;)V" || methodDesc == "()V"):
 				rank = 1
 			}
 			if rank > bestRank {
@@ -308,9 +1008,9 @@ func parseClassFile(data []byte) (classInfo, error) {
 			}
 		}
 
-		if isConcreteClass && strings.HasPrefix(name, "test") && desc == "()V" {
+		if isConcreteClass && strings.HasPrefix(methodName, "test") && methodDesc == "()V" {
 			rawTestMethods = append(rawTestMethods, parsedTestMethod{
-				Name:     name,
+				Name:     methodName,
 				IsStatic: isStatic,
 			})
 		}
@@ -318,9 +1018,9 @@ func parseClassFile(data []byte) (classInfo, error) {
 
 	var testMethods []parsedTestMethod
 	if isConcreteClass && len(rawTestMethods) > 0 {
-		for _, tm := range rawTestMethods {
-			if tm.IsStatic || hasAccessibleNoArgCtr {
-				testMethods = append(testMethods, tm)
+		for _, testMethod := range rawTestMethods {
+			if testMethod.IsStatic || hasAccessibleNoArgCtr {
+				testMethods = append(testMethods, testMethod)
 			}
 		}
 	}
@@ -336,20 +1036,20 @@ func parseClassFile(data []byte) (classInfo, error) {
 	}, nil
 }
 
-func skipAttributes(r *byteReader) error {
-	count, err := r.u2()
+func skipAttributes(reader *byteReader) error {
+	count, err := reader.u2()
 	if err != nil {
 		return err
 	}
 	for i := 0; i < int(count); i++ {
-		if err := r.skip(2); err != nil { // attribute_name_index
+		if err := reader.skip(2); err != nil { // attribute_name_index
 			return err
 		}
-		attrLen, err := r.u4()
+		attrLength, err := reader.u4()
 		if err != nil {
 			return err
 		}
-		if err := r.skip(int(attrLen)); err != nil {
+		if err := reader.skip(int(attrLength)); err != nil {
 			return err
 		}
 	}
@@ -358,11 +1058,11 @@ func skipAttributes(r *byteReader) error {
 
 func findMainClasses(classesDir string) ([]MainCandidate, error) {
 	var candidates []MainCandidate
-	err := filepath.WalkDir(classesDir, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(classesDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".class") {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".class") {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -376,15 +1076,15 @@ func findMainClasses(classesDir string) ([]MainCandidate, error) {
 		if info.MainRank == 0 {
 			return nil
 		}
-		simple := info.BinaryName
-		if idx := strings.LastIndexByte(simple, '.'); idx >= 0 {
-			simple = simple[idx+1:]
+		simpleName := info.BinaryName
+		if idx := strings.LastIndexByte(simpleName, '.'); idx >= 0 {
+			simpleName = simpleName[idx+1:]
 		}
 		candidates = append(candidates, MainCandidate{
 			ClassName:  info.BinaryName,
-			SimpleName: simple,
+			SimpleName: simpleName,
 			Rank:       info.MainRank,
-			Nested:     strings.Contains(simple, "$"),
+			Nested:     strings.Contains(simpleName, "$"),
 		})
 		return nil
 	})
@@ -408,9 +1108,9 @@ func selectMainClass(candidates []MainCandidate, sourceName, explicitMain string
 	if explicitMain != "" {
 		if !strings.Contains(explicitMain, ".") {
 			var matches []MainCandidate
-			for _, c := range candidates {
-				if c.SimpleName == explicitMain {
-					matches = append(matches, c)
+			for _, candidate := range candidates {
+				if candidate.SimpleName == explicitMain {
+					matches = append(matches, candidate)
 				}
 			}
 			if len(matches) == 1 {
@@ -425,9 +1125,9 @@ func selectMainClass(candidates []MainCandidate, sourceName, explicitMain string
 
 	pool := candidates
 	var topLevel []MainCandidate
-	for _, c := range candidates {
-		if !c.Nested {
-			topLevel = append(topLevel, c)
+	for _, candidate := range candidates {
+		if !candidate.Nested {
+			topLevel = append(topLevel, candidate)
 		}
 	}
 	if len(topLevel) > 0 {
@@ -438,11 +1138,11 @@ func selectMainClass(candidates []MainCandidate, sourceName, explicitMain string
 		return pool[0].ClassName, nil
 	}
 
-	base := strings.TrimSuffix(filepath.Base(sourceName), ".java")
+	baseName := strings.TrimSuffix(filepath.Base(sourceName), ".java")
 	var baseMatches []MainCandidate
-	for _, c := range pool {
-		if c.SimpleName == base {
-			baseMatches = append(baseMatches, c)
+	for _, candidate := range pool {
+		if candidate.SimpleName == baseName {
+			baseMatches = append(baseMatches, candidate)
 		}
 	}
 	if len(baseMatches) == 1 {
@@ -450,29 +1150,29 @@ func selectMainClass(candidates []MainCandidate, sourceName, explicitMain string
 	}
 
 	names := make([]string, len(pool))
-	for i, c := range pool {
-		names[i] = c.ClassName
+	for i, candidate := range pool {
+		names[i] = candidate.ClassName
 	}
 	return "", fmt.Errorf("multiple main classes found in %s (%s); pass --main <ClassName>", sourceName, strings.Join(names, ", "))
 }
 
 func jarUsesReflection(jarPath string) (bool, error) {
-	zr, err := zip.OpenReader(jarPath)
+	zipReader, err := zip.OpenReader(jarPath)
 	if err != nil {
 		return false, err
 	}
-	defer zr.Close()
+	defer zipReader.Close()
 
-	for _, f := range zr.File {
-		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".class") || strings.HasSuffix(f.Name, "module-info.class") {
+	for _, zipFile := range zipReader.File {
+		if zipFile.FileInfo().IsDir() || !strings.HasSuffix(zipFile.Name, ".class") || strings.HasSuffix(zipFile.Name, "module-info.class") {
 			continue
 		}
-		rc, err := f.Open()
+		entryReader, err := zipFile.Open()
 		if err != nil {
 			return false, err
 		}
-		data, err := io.ReadAll(rc)
-		_ = rc.Close()
+		data, err := io.ReadAll(entryReader)
+		_ = entryReader.Close()
 		if err != nil {
 			return false, err
 		}
@@ -490,11 +1190,11 @@ func jarUsesReflection(jarPath string) (bool, error) {
 func classesDirUsesReflection(classesDir string) (bool, error) {
 	found := false
 	errStop := errors.New("reflection found")
-	err := filepath.WalkDir(classesDir, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(classesDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".class") || d.Name() == "module-info.class" {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".class") || entry.Name() == "module-info.class" {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -526,11 +1226,11 @@ func findTestMethods(classesDir string) ([]TestMethod, error) {
 	}
 	var classes []classEntry
 
-	err := filepath.WalkDir(classesDir, func(path string, d fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(classesDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), ".class") || d.Name() == "module-info.class" {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".class") || entry.Name() == "module-info.class" {
 			return nil
 		}
 		data, err := os.ReadFile(path)
@@ -545,20 +1245,20 @@ func findTestMethods(classesDir string) ([]TestMethod, error) {
 			return nil
 		}
 
-		pkg := ""
-		simple := info.BinaryName
+		packageName := ""
+		simpleName := info.BinaryName
 		if idx := strings.LastIndexByte(info.BinaryName, '.'); idx >= 0 {
-			pkg = info.BinaryName[:idx]
-			simple = info.BinaryName[idx+1:]
+			packageName = info.BinaryName[:idx]
+			simpleName = info.BinaryName[idx+1:]
 		}
-		if strings.Contains(simple, "$") {
+		if strings.Contains(simpleName, "$") {
 			return nil
 		}
 
 		classes = append(classes, classEntry{
 			className:   info.BinaryName,
-			simpleName:  simple,
-			packageName: pkg,
+			simpleName:  simpleName,
+			packageName: packageName,
 			methods:     info.TestMethods,
 		})
 		return nil
@@ -571,17 +1271,17 @@ func findTestMethods(classesDir string) ([]TestMethod, error) {
 		return classes[i].className < classes[j].className
 	})
 
-	var out []TestMethod
-	for _, c := range classes {
-		for _, m := range c.methods {
-			out = append(out, TestMethod{
-				ClassName:   c.className,
-				SimpleName:  c.simpleName,
-				PackageName: c.packageName,
-				MethodName:  m.Name,
-				IsStatic:    m.IsStatic,
+	var testMethods []TestMethod
+	for _, testClass := range classes {
+		for _, method := range testClass.methods {
+			testMethods = append(testMethods, TestMethod{
+				ClassName:   testClass.className,
+				SimpleName:  testClass.simpleName,
+				PackageName: testClass.packageName,
+				MethodName:  method.Name,
+				IsStatic:    method.IsStatic,
 			})
 		}
 	}
-	return out, nil
+	return testMethods, nil
 }

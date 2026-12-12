@@ -44,22 +44,22 @@ public final class Bench {
                 System.exit(2);
             }
         }
-        Path cwd = Path.of("").toAbsolutePath();
-        Bench bench = new Bench(Files.isDirectory(cwd.resolve("ja-app")) ? cwd : cwd.resolve("bench"));
+        Path workingDir = Path.of("").toAbsolutePath();
+        Bench bench = new Bench(Files.isDirectory(workingDir.resolve("ja-app")) ? workingDir : workingDir.resolve("bench"));
         Files.createDirectories(OUT);
         try {
             if (flags.contains("--response-only")) {
                 bench.responseOnly();
                 return;
             }
-            boolean all = flags.stream().noneMatch(SUITE_FLAGS::contains);
-            if (all || flags.contains("--single")) {
+            boolean runAllSuites = flags.stream().noneMatch(SUITE_FLAGS::contains);
+            if (runAllSuites || flags.contains("--single")) {
                 bench.singleFile();
             }
-            if (all || flags.contains("--gson")) {
+            if (runAllSuites || flags.contains("--gson")) {
                 bench.gson();
             }
-            if (all || flags.contains("--multifile")) {
+            if (runAllSuites || flags.contains("--multifile")) {
                 bench.multiFile();
             }
         } finally {
@@ -69,48 +69,48 @@ public final class Bench {
     }
 
     private void singleFile() throws Exception {
-        Path dir = root.resolve("single-file");
-        Path hello = dir.resolve("Hello.java");
-        String jaOut = OUT.resolve("single-ja").toString();
-        String javacOut = OUT.resolve("single-javac").toString();
-        String original = Files.readString(hello);
+        Path suiteDir = root.resolve("single-file");
+        Path helloFile = suiteDir.resolve("Hello.java");
+        String jaOutputDir = OUT.resolve("single-ja").toString();
+        String javacOutputDir = OUT.resolve("single-javac").toString();
+        String originalSource = Files.readString(helloFile);
         try {
             resetJa();
-            double[] jaCold = {ja(dir, "build", "-o", jaOut, "Hello.java")};
-            double[] javacCold = {time(dir, javac, "-d", javacOut, "Hello.java")};
+            double[] jaCold = {ja(suiteDir, "build", "-o", jaOutputDir, "Hello.java")};
+            double[] javacCold = {time(suiteDir, javac, "-d", javacOutputDir, "Hello.java")};
 
-            Files.writeString(hello, helloSource(100));
-            ja(dir, "build", "-o", jaOut, "Hello.java");
+            Files.writeString(helloFile, helloSource(100));
+            ja(suiteDir, "build", "-o", jaOutputDir, "Hello.java");
 
             double[] jaEdit = new double[5];
             double[] javacEdit = new double[5];
             for (int i = 0; i < 5; i++) {
-                Files.writeString(hello, helloSource(200 + i));
-                jaEdit[i] = ja(dir, "build", "-o", jaOut, "Hello.java");
-                javacEdit[i] = time(dir, javac, "-d", javacOut, "Hello.java");
+                Files.writeString(helloFile, helloSource(200 + i));
+                jaEdit[i] = ja(suiteDir, "build", "-o", jaOutputDir, "Hello.java");
+                javacEdit[i] = time(suiteDir, javac, "-d", javacOutputDir, "Hello.java");
             }
 
             double[] jaCached = new double[5];
             for (int i = 0; i < 5; i++) {
-                jaCached[i] = ja(dir, "build", "-o", jaOut, "Hello.java");
+                jaCached[i] = ja(suiteDir, "build", "-o", jaOutputDir, "Hello.java");
             }
 
             double[] jaEditRun = new double[5];
             double[] javacJavaEditRun = new double[5];
             double[] launcherEditRun = new double[5];
             for (int i = 0; i < 5; i++) {
-                Files.writeString(hello, helloSource(400 + i));
-                jaEditRun[i] = output(HELLO_OUTPUT, dir, JA_ENV, ja, "run", "Hello.java");
-                javacJavaEditRun[i] = time(dir, javac, "-d", javacOut, "Hello.java")
-                        + output(HELLO_OUTPUT, dir, NO_ENV, java, "-cp", javacOut, "Hello");
-                launcherEditRun[i] = output(HELLO_OUTPUT, dir, NO_ENV, java, "Hello.java");
+                Files.writeString(helloFile, helloSource(400 + i));
+                jaEditRun[i] = output(HELLO_OUTPUT, suiteDir, JA_ENV, ja, "run", "Hello.java");
+                javacJavaEditRun[i] = time(suiteDir, javac, "-d", javacOutputDir, "Hello.java")
+                        + output(HELLO_OUTPUT, suiteDir, NO_ENV, java, "-cp", javacOutputDir, "Hello");
+                launcherEditRun[i] = output(HELLO_OUTPUT, suiteDir, NO_ENV, java, "Hello.java");
             }
 
             double[] jaCachedRun = new double[5];
             double[] launcherCachedRun = new double[5];
             for (int i = 0; i < 5; i++) {
-                jaCachedRun[i] = output(HELLO_OUTPUT, dir, JA_ENV, ja, "run", "Hello.java");
-                launcherCachedRun[i] = output(HELLO_OUTPUT, dir, NO_ENV, java, "Hello.java");
+                jaCachedRun[i] = output(HELLO_OUTPUT, suiteDir, JA_ENV, ja, "run", "Hello.java");
+                launcherCachedRun[i] = output(HELLO_OUTPUT, suiteDir, NO_ENV, java, "Hello.java");
             }
 
             System.out.println("=== Suite 1: Plain single Java file (single-file/Hello.java) ===\n");
@@ -131,70 +131,70 @@ public final class Bench {
             row("java Hello.java", launcherCachedRun, jaCachedRun);
             System.out.println();
         } finally {
-            Files.writeString(hello, original);
+            Files.writeString(helloFile, originalSource);
         }
     }
 
     private void gson() throws Exception {
-        Path jaApp = root.resolve("gson-app");
-        Path gradleApp = root.resolve("gradle-gson-app");
-        Path jaMain = jaApp.resolve("src/main/Main.java");
-        Path gradleMain = gradleApp.resolve("src/main/java/Main.java");
-        String jar = OUT.resolve("gson-app.jar").toString();
-        String jaOriginal = Files.readString(jaMain);
-        String gradleOriginal = Files.readString(gradleMain);
+        Path jaAppDir = root.resolve("gson-app");
+        Path gradleAppDir = root.resolve("gradle-gson-app");
+        Path jaMainFile = jaAppDir.resolve("src/main/Main.java");
+        Path gradleMainFile = gradleAppDir.resolve("src/main/java/Main.java");
+        String jarPath = OUT.resolve("gson-app.jar").toString();
+        String jaOriginal = Files.readString(jaMainFile);
+        String gradleOriginal = Files.readString(gradleMainFile);
         try {
-            ja(jaApp, "sync");
-            output(HttpBench.EXPECTED_BODY, jaApp, JA_ENV, ja, "run");
-            ja(jaApp, "build", "-o", jar);
-            output(HttpBench.EXPECTED_BODY, jaApp, NO_ENV, java, "-jar", jar);
-            output(HttpBench.EXPECTED_BODY, gradleApp, NO_ENV, GRADLE, "run");
+            ja(jaAppDir, "sync");
+            output(HttpBench.EXPECTED_BODY, jaAppDir, JA_ENV, ja, "run");
+            ja(jaAppDir, "build", "-o", jarPath);
+            output(HttpBench.EXPECTED_BODY, jaAppDir, NO_ENV, java, "-jar", jarPath);
+            output(HttpBench.EXPECTED_BODY, gradleAppDir, NO_ENV, GRADLE, "run");
 
             resetJa();
-            Files.deleteIfExists(Path.of(jar));
-            resetGradle(gradleApp);
-            double[] jaCold = {ja(jaApp, "build", "-o", jar)};
-            double[] gradleCold = {time(gradleApp, GRADLE, "--no-configuration-cache", "jar")};
+            Files.deleteIfExists(Path.of(jarPath));
+            resetGradle(gradleAppDir);
+            double[] jaCold = {ja(jaAppDir, "build", "-o", jarPath)};
+            double[] gradleCold = {time(gradleAppDir, GRADLE, "--no-configuration-cache", "jar")};
 
             for (int i = 0; i < 2; i++) {
-                Files.writeString(jaMain, gsonSource(100 + i));
-                ja(jaApp, "build", "-o", jar);
-                Files.writeString(gradleMain, gsonSource(100 + i));
-                time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                Files.writeString(jaMainFile, gsonSource(100 + i));
+                ja(jaAppDir, "build", "-o", jarPath);
+                Files.writeString(gradleMainFile, gsonSource(100 + i));
+                time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
             double[] jaEdit = new double[5];
             double[] gradleEdit = new double[5];
             for (int i = 0; i < 5; i++) {
-                Files.writeString(jaMain, gsonSource(200 + i));
-                jaEdit[i] = ja(jaApp, "build", "-o", jar);
-                Files.writeString(gradleMain, gsonSource(200 + i));
-                gradleEdit[i] = time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                Files.writeString(jaMainFile, gsonSource(200 + i));
+                jaEdit[i] = ja(jaAppDir, "build", "-o", jarPath);
+                Files.writeString(gradleMainFile, gsonSource(200 + i));
+                gradleEdit[i] = time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
-            time(gradleApp, GRADLE, "--configuration-cache", "jar");
+            time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             double[] jaCached = new double[5];
             double[] gradleCached = new double[5];
             for (int i = 0; i < 5; i++) {
-                jaCached[i] = ja(jaApp, "build", "-o", jar);
-                gradleCached[i] = time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                jaCached[i] = ja(jaAppDir, "build", "-o", jarPath);
+                gradleCached[i] = time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
-            output(HttpBench.EXPECTED_BODY, gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+            output(HttpBench.EXPECTED_BODY, gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             double[] jaEditRun = new double[3];
             double[] gradleEditRun = new double[3];
             for (int i = 0; i < 3; i++) {
-                Files.writeString(jaMain, gsonSource(400 + i));
-                jaEditRun[i] = output(HttpBench.EXPECTED_BODY, jaApp, JA_ENV, ja, "run");
-                Files.writeString(gradleMain, gsonSource(400 + i));
-                gradleEditRun[i] = output(HttpBench.EXPECTED_BODY, gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+                Files.writeString(jaMainFile, gsonSource(400 + i));
+                jaEditRun[i] = output(HttpBench.EXPECTED_BODY, jaAppDir, JA_ENV, ja, "run");
+                Files.writeString(gradleMainFile, gsonSource(400 + i));
+                gradleEditRun[i] = output(HttpBench.EXPECTED_BODY, gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             }
 
             double[] jaCachedRun = new double[3];
             double[] gradleCachedRun = new double[3];
             for (int i = 0; i < 3; i++) {
-                jaCachedRun[i] = output(HttpBench.EXPECTED_BODY, jaApp, JA_ENV, ja, "run");
-                gradleCachedRun[i] = output(HttpBench.EXPECTED_BODY, gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+                jaCachedRun[i] = output(HttpBench.EXPECTED_BODY, jaAppDir, JA_ENV, ja, "run");
+                gradleCachedRun[i] = output(HttpBench.EXPECTED_BODY, gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             }
 
             System.out.println("=== Suite 2: Java with Maven Central Gson (gson-app vs gradle-gson-app) ===");
@@ -216,72 +216,72 @@ public final class Bench {
             row("gradle run (config cache)", gradleCachedRun, jaCachedRun);
             System.out.println();
         } finally {
-            Files.writeString(jaMain, jaOriginal);
-            Files.writeString(gradleMain, gradleOriginal);
+            Files.writeString(jaMainFile, jaOriginal);
+            Files.writeString(gradleMainFile, gradleOriginal);
         }
     }
 
     private void multiFile() throws Exception {
-        Path jaApp = root.resolve("ja-app");
-        Path gradleApp = root.resolve("gradle-app");
-        Path jaAuthor = jaApp.resolve(AUTHOR_SERVICE);
-        Path gradleAuthor = gradleApp.resolve(AUTHOR_SERVICE);
-        String jar = OUT.resolve("ja-app.jar").toString();
-        String jaOriginal = Files.readString(jaAuthor);
-        String gradleOriginal = Files.readString(gradleAuthor);
+        Path jaAppDir = root.resolve("ja-app");
+        Path gradleAppDir = root.resolve("gradle-app");
+        Path jaAuthorFile = jaAppDir.resolve(AUTHOR_SERVICE);
+        Path gradleAuthorFile = gradleAppDir.resolve(AUTHOR_SERVICE);
+        String jarPath = OUT.resolve("ja-app.jar").toString();
+        String jaOriginal = Files.readString(jaAuthorFile);
+        String gradleOriginal = Files.readString(gradleAuthorFile);
         try {
             resetJa();
-            Files.deleteIfExists(Path.of(jar));
-            resetGradle(gradleApp);
-            double[] jaCold = {ja(jaApp, "build", "-o", jar)};
-            double[] gradleCold = {time(gradleApp, GRADLE, "--no-configuration-cache", "jar")};
+            Files.deleteIfExists(Path.of(jarPath));
+            resetGradle(gradleAppDir);
+            double[] jaCold = {ja(jaAppDir, "build", "-o", jarPath)};
+            double[] gradleCold = {time(gradleAppDir, GRADLE, "--no-configuration-cache", "jar")};
 
             for (int i = 0; i < 3; i++) {
-                Files.writeString(jaAuthor, authorSource(100 + i));
-                ja(jaApp, "build", "-o", jar);
-                Files.writeString(gradleAuthor, authorSource(100 + i));
-                time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                Files.writeString(jaAuthorFile, authorSource(100 + i));
+                ja(jaAppDir, "build", "-o", jarPath);
+                Files.writeString(gradleAuthorFile, authorSource(100 + i));
+                time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
             double[] jaEdit = new double[5];
             double[] gradleEdit = new double[5];
             for (int i = 0; i < 5; i++) {
-                Files.writeString(jaAuthor, authorSource(200 + i));
-                jaEdit[i] = ja(jaApp, "build", "-o", jar);
-                Files.writeString(gradleAuthor, authorSource(200 + i));
-                gradleEdit[i] = time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                Files.writeString(jaAuthorFile, authorSource(200 + i));
+                jaEdit[i] = ja(jaAppDir, "build", "-o", jarPath);
+                Files.writeString(gradleAuthorFile, authorSource(200 + i));
+                gradleEdit[i] = time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
-            time(gradleApp, GRADLE, "--configuration-cache", "jar");
+            time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             double[] jaCached = new double[5];
             double[] gradleCached = new double[5];
             for (int i = 0; i < 5; i++) {
-                jaCached[i] = ja(jaApp, "build", "-o", jar);
-                gradleCached[i] = time(gradleApp, GRADLE, "--configuration-cache", "jar");
+                jaCached[i] = ja(jaAppDir, "build", "-o", jarPath);
+                gradleCached[i] = time(gradleAppDir, GRADLE, "--configuration-cache", "jar");
             }
 
-            serverGet(gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+            serverGet(gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             double[] jaEditRun = new double[3];
             double[] gradleEditRun = new double[3];
             for (int i = 0; i < 3; i++) {
-                Files.writeString(jaAuthor, authorSource(400 + i));
-                jaEditRun[i] = serverGet(jaApp, JA_ENV, ja, "run");
-                Files.writeString(gradleAuthor, authorSource(400 + i));
-                gradleEditRun[i] = serverGet(gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+                Files.writeString(jaAuthorFile, authorSource(400 + i));
+                jaEditRun[i] = serverGet(jaAppDir, JA_ENV, ja, "run");
+                Files.writeString(gradleAuthorFile, authorSource(400 + i));
+                gradleEditRun[i] = serverGet(gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             }
 
             double[] jaCachedRun = new double[3];
             double[] gradleCachedRun = new double[3];
             for (int i = 0; i < 3; i++) {
-                jaCachedRun[i] = serverGet(jaApp, JA_ENV, ja, "run");
-                gradleCachedRun[i] = serverGet(gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+                jaCachedRun[i] = serverGet(jaAppDir, JA_ENV, ja, "run");
+                gradleCachedRun[i] = serverGet(gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
             }
 
-            double jaRss = jaDaemonRssMb();
-            double gradleRss = gradleDaemonRssMb();
+            double jaRssMb = jaDaemonRssMb();
+            double gradleRssMb = gradleDaemonRssMb();
 
-            HttpBench.Latency jaLatency = latency(jaApp, JA_ENV, ja, "run");
-            HttpBench.Latency gradleLatency = latency(gradleApp, NO_ENV, GRADLE, "--configuration-cache", "run");
+            HttpBench.Latency jaLatency = latency(jaAppDir, JA_ENV, ja, "run");
+            HttpBench.Latency gradleLatency = latency(gradleAppDir, NO_ENV, GRADLE, "--configuration-cache", "run");
 
             System.out.println("=== Suite 3: Multi-file 18-file HTTP server (ja-app vs gradle-app) ===");
             System.out.println("=== VERIFIED: GET /get returned HTTP 200 {\"author\":\"John Doe\"} on both ja and Gradle ===\n");
@@ -301,14 +301,14 @@ public final class Bench {
             row("ja run", jaCachedRun);
             row("gradle run (config cache)", gradleCachedRun, jaCachedRun);
             System.out.println("\n6. Resident daemon memory (RSS):");
-            System.out.printf("   %-30s%7.1f MB%n", "ja worker daemon:", jaRss);
-            System.out.printf("   %-30s%7.1f MB%s%n", "gradle daemon:", gradleRss,
-                    jaRss > 0 ? "  (%.1fx more memory)".formatted(gradleRss / jaRss) : "");
+            System.out.printf("   %-30s%7.1f MB%n", "ja worker daemon:", jaRssMb);
+            System.out.printf("   %-30s%7.1f MB%s%n", "gradle daemon:", gradleRssMb,
+                    jaRssMb > 0 ? "  (%.1fx more memory)".formatted(gradleRssMb / jaRssMb) : "");
             System.out.println();
             printLatency(jaLatency, gradleLatency);
         } finally {
-            Files.writeString(jaAuthor, jaOriginal);
-            Files.writeString(gradleAuthor, gradleOriginal);
+            Files.writeString(jaAuthorFile, jaOriginal);
+            Files.writeString(gradleAuthorFile, gradleOriginal);
         }
     }
 
@@ -324,35 +324,35 @@ public final class Bench {
         System.out.printf("   %-30s%s%n", "gradle run:", gradleLatency.format());
     }
 
-    private double ja(Path cwd, String... args) throws IOException, InterruptedException {
-        return Proc.run(cwd, JA_ENV, command(ja, args)).ms();
+    private double ja(Path workingDir, String... args) throws IOException, InterruptedException {
+        return Proc.run(workingDir, JA_ENV, command(ja, args)).ms();
     }
 
-    private static double time(Path cwd, String... cmd) throws IOException, InterruptedException {
-        return Proc.run(cwd, NO_ENV, cmd).ms();
+    private static double time(Path workingDir, String... command) throws IOException, InterruptedException {
+        return Proc.run(workingDir, NO_ENV, command).ms();
     }
 
-    private static double output(String expected, Path cwd, Map<String, String> env, String... cmd)
+    private static double output(String expected, Path workingDir, Map<String, String> environment, String... command)
             throws IOException, InterruptedException {
-        Proc.Result result = Proc.run(cwd, env, cmd);
+        Proc.Result result = Proc.run(workingDir, environment, command);
         if (result.out().lines().noneMatch(expected::equals)) {
-            throw new IllegalStateException("Expected output " + expected + " from " + String.join(" ", cmd)
+            throw new IllegalStateException("Expected output " + expected + " from " + String.join(" ", command)
                     + "\nSTDOUT:\n" + result.out() + "\nSTDERR:\n" + result.err());
         }
         return result.ms();
     }
 
-    private static double serverGet(Path cwd, Map<String, String> env, String... cmd) throws IOException, InterruptedException {
-        long start = System.nanoTime();
-        try (Proc.Server server = Proc.Server.start(cwd, env, cmd)) {
+    private static double serverGet(Path workingDir, Map<String, String> environment, String... command) throws IOException, InterruptedException {
+        long startNanos = System.nanoTime();
+        try (Proc.Server server = Proc.Server.start(workingDir, environment, command)) {
             HttpBench.getOk(server.port());
-            return (System.nanoTime() - start) / 1e6;
+            return (System.nanoTime() - startNanos) / 1e6;
         }
     }
 
-    private static HttpBench.Latency latency(Path cwd, Map<String, String> env, String... cmd)
+    private static HttpBench.Latency latency(Path workingDir, Map<String, String> environment, String... command)
             throws IOException, InterruptedException {
-        try (Proc.Server server = Proc.Server.start(cwd, env, cmd)) {
+        try (Proc.Server server = Proc.Server.start(workingDir, environment, command)) {
             return HttpBench.measure(server.port(), 200, 1000);
         }
     }
@@ -363,8 +363,8 @@ public final class Bench {
     }
 
     private static double rssMb(String pid) throws IOException, InterruptedException {
-        String rss = Proc.run(null, NO_ENV, "ps", "-o", "rss=", "-p", pid).out().strip();
-        return rss.isEmpty() ? 0 : Long.parseLong(rss) / 1024.0;
+        String rssKilobytes = Proc.run(null, NO_ENV, "ps", "-o", "rss=", "-p", pid).out().strip();
+        return rssKilobytes.isEmpty() ? 0 : Long.parseLong(rssKilobytes) / 1024.0;
     }
 
     private static double gradleDaemonRssMb() throws IOException, InterruptedException {
@@ -432,7 +432,7 @@ public final class Bench {
         return name;
     }
 
-    private static String helloSource(int rev) {
+    private static String helloSource(int revision) {
         return """
                 public class Hello {
                     private static final int REV = %d;
@@ -441,10 +441,10 @@ public final class Bench {
                         System.out.println("hello-single-file");
                     }
                 }
-                """.formatted(rev);
+                """.formatted(revision);
     }
 
-    private static String gsonSource(int rev) {
+    private static String gsonSource(int revision) {
         return """
                 import com.google.gson.Gson;
                 import java.util.Map;
@@ -456,10 +456,10 @@ public final class Bench {
                         System.out.println(new Gson().toJson(Map.of("author", "John Doe")));
                     }
                 }
-                """.formatted(rev);
+                """.formatted(revision);
     }
 
-    private static String authorSource(int rev) {
+    private static String authorSource(int revision) {
         return """
                 package com.xavi.microserver.service;
 
@@ -474,6 +474,6 @@ public final class Bench {
                         return REV >= 0 ? AUTHOR : AUTHOR;
                     }
                 }
-                """.formatted(rev);
+                """.formatted(revision);
     }
 }

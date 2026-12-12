@@ -71,24 +71,24 @@ func loadManifest(projectDir string) (*Manifest, bool, error) {
 		}
 		return nil, false, fmt.Errorf("read %s: %w", path, err)
 	}
-	var m Manifest
-	dec := toml.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
-		var de *toml.DecodeError
-		if errors.As(err, &de) {
-			return nil, true, fmt.Errorf("parse %s:\n%s", path, de.String())
+	var manifest Manifest
+	decoder := toml.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil {
+		var decodeErr *toml.DecodeError
+		if errors.As(err, &decodeErr) {
+			return nil, true, fmt.Errorf("parse %s:\n%s", path, decodeErr.String())
 		}
 		return nil, true, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if err := validateLintConfig(&m); err != nil {
+	if err := validateLintConfig(&manifest); err != nil {
 		return nil, true, fmt.Errorf("invalid %s: %w", path, err)
 	}
-	return &m, true, nil
+	return &manifest, true, nil
 }
 
-func validateLintConfig(m *Manifest) error {
-	for rule, raw := range m.Lint {
+func validateLintConfig(manifest *Manifest) error {
+	for rule, raw := range manifest.Lint {
 		level, _, err := parseLintSetting(rule, raw)
 		if err != nil {
 			return err
@@ -103,104 +103,104 @@ func validateLintConfig(m *Manifest) error {
 }
 
 func parseLintSetting(rule string, raw any) (level string, opts map[string]any, err error) {
-	switch v := raw.(type) {
+	switch setting := raw.(type) {
 	case string:
-		return strings.ToLower(strings.TrimSpace(v)), nil, nil
+		return strings.ToLower(strings.TrimSpace(setting)), nil, nil
 	case map[string]any:
-		lvl := "error"
-		if rawLvl, ok := v["level"]; ok {
-			s, ok := rawLvl.(string)
+		parsedLevel := "error"
+		if rawLevel, ok := setting["level"]; ok {
+			levelStr, ok := rawLevel.(string)
 			if !ok {
 				return "", nil, fmt.Errorf("lint.%s.level must be a string", rule)
 			}
-			lvl = strings.ToLower(strings.TrimSpace(s))
+			parsedLevel = strings.ToLower(strings.TrimSpace(levelStr))
 		}
-		return lvl, v, nil
+		return parsedLevel, setting, nil
 	default:
 		return "", nil, fmt.Errorf("lint.%s must be a level string or table", rule)
 	}
 }
 
-func manifestLintLevel(m *Manifest, rule string) (level string, configured bool) {
-	if m == nil || len(m.Lint) == 0 {
+func manifestLintLevel(manifest *Manifest, rule string) (level string, configured bool) {
+	if manifest == nil || len(manifest.Lint) == 0 {
 		return "error", false
 	}
-	raw, ok := m.Lint[rule]
+	raw, ok := manifest.Lint[rule]
 	if !ok {
 		return "error", false
 	}
-	lvl, _, err := parseLintSetting(rule, raw)
+	parsedLevel, _, err := parseLintSetting(rule, raw)
 	if err != nil {
 		return "error", false
 	}
-	if lvl == "allow" {
-		lvl = "off"
-	} else if lvl == "deny" {
-		lvl = "error"
+	if parsedLevel == "allow" {
+		parsedLevel = "off"
+	} else if parsedLevel == "deny" {
+		parsedLevel = "error"
 	}
-	return lvl, true
+	return parsedLevel, true
 }
 
-func saveManifest(projectDir string, m *Manifest) error {
-	var b strings.Builder
+func saveManifest(projectDir string, manifest *Manifest) error {
+	var builder strings.Builder
 	wroteTop := false
-	if m.Org != "" {
-		fmt.Fprintf(&b, "org = %s\n", strconv.Quote(m.Org))
+	if manifest.Org != "" {
+		fmt.Fprintf(&builder, "org = %s\n", strconv.Quote(manifest.Org))
 		wroteTop = true
 	}
-	if m.Name != "" {
-		fmt.Fprintf(&b, "name = %s\n", strconv.Quote(m.Name))
+	if manifest.Name != "" {
+		fmt.Fprintf(&builder, "name = %s\n", strconv.Quote(manifest.Name))
 		wroteTop = true
 	}
-	if m.Java > 0 {
-		fmt.Fprintf(&b, "java = %d\n", m.Java)
+	if manifest.Java > 0 {
+		fmt.Fprintf(&builder, "java = %d\n", manifest.Java)
 		wroteTop = true
 	}
-	if m.Main != "" {
-		fmt.Fprintf(&b, "main = %s\n", strconv.Quote(m.Main))
+	if manifest.Main != "" {
+		fmt.Fprintf(&builder, "main = %s\n", strconv.Quote(manifest.Main))
 		wroteTop = true
 	}
 
-	writeStringMap := func(section string, kv map[string]string) {
-		if len(kv) == 0 {
+	writeStringMap := func(section string, entries map[string]string) {
+		if len(entries) == 0 {
 			return
 		}
-		if wroteTop || b.Len() > 0 {
-			b.WriteByte('\n')
+		if wroteTop || builder.Len() > 0 {
+			builder.WriteByte('\n')
 		}
-		fmt.Fprintf(&b, "[%s]\n", section)
-		keys := make([]string, 0, len(kv))
-		for k := range kv {
-			keys = append(keys, k)
+		fmt.Fprintf(&builder, "[%s]\n", section)
+		keys := make([]string, 0, len(entries))
+		for key := range entries {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&b, "%s = %s\n", formatTomlKey(k), strconv.Quote(kv[k]))
+		for _, key := range keys {
+			fmt.Fprintf(&builder, "%s = %s\n", formatTomlKey(key), strconv.Quote(entries[key]))
 		}
 		wroteTop = true
 	}
 
-	writeStringMap("dependencies", m.Dependencies)
-	writeStringMap("maven", m.Maven)
-	writeStringMap("processors", m.Processors)
-	writeStringMap("test.dependencies", m.Test.Dependencies)
+	writeStringMap("dependencies", manifest.Dependencies)
+	writeStringMap("maven", manifest.Maven)
+	writeStringMap("processors", manifest.Processors)
+	writeStringMap("test.dependencies", manifest.Test.Dependencies)
 
-	if len(m.Lint) > 0 {
-		if wroteTop || b.Len() > 0 {
-			b.WriteByte('\n')
+	if len(manifest.Lint) > 0 {
+		if wroteTop || builder.Len() > 0 {
+			builder.WriteByte('\n')
 		}
-		b.WriteString("[lint]\n")
-		keys := make([]string, 0, len(m.Lint))
-		for k := range m.Lint {
-			keys = append(keys, k)
+		builder.WriteString("[lint]\n")
+		keys := make([]string, 0, len(manifest.Lint))
+		for key := range manifest.Lint {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&b, "%s = %s\n", formatTomlKey(k), formatTomlValue(m.Lint[k]))
+		for _, key := range keys {
+			fmt.Fprintf(&builder, "%s = %s\n", formatTomlKey(key), formatTomlValue(manifest.Lint[key]))
 		}
 	}
 
-	return writeFileAtomic(filepath.Join(projectDir, manifestFileName), []byte(b.String()))
+	return writeFileAtomic(filepath.Join(projectDir, manifestFileName), []byte(builder.String()))
 }
 
 // upsertManifestEntry inserts or updates one key = value line under [section]
@@ -223,57 +223,57 @@ func upsertManifestEntry(projectDir, section, key, value string) error {
 		lines = lines[:len(lines)-1]
 	}
 
-	secStart := -1
-	secEnd := len(lines)
+	sectionStart := -1
+	sectionEnd := len(lines)
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") {
-			if secStart >= 0 {
-				secEnd = i
+			if sectionStart >= 0 {
+				sectionEnd = i
 				break
 			}
 			// Strip trailing comment on section header if present.
-			hdr := trimmed
-			if hash := strings.IndexByte(hdr, '#'); hash >= 0 {
-				hdr = strings.TrimSpace(hdr[:hash])
+			cleanHeader := trimmed
+			if commentIdx := strings.IndexByte(cleanHeader, '#'); commentIdx >= 0 {
+				cleanHeader = strings.TrimSpace(cleanHeader[:commentIdx])
 			}
-			if hdr == header {
-				secStart = i
+			if cleanHeader == header {
+				sectionStart = i
 			}
 		}
 	}
 
-	var out []string
-	if secStart < 0 {
-		out = append(out, lines...)
-		if len(out) > 0 && strings.TrimSpace(out[len(out)-1]) != "" {
-			out = append(out, "")
+	var outLines []string
+	if sectionStart < 0 {
+		outLines = append(outLines, lines...)
+		if len(outLines) > 0 && strings.TrimSpace(outLines[len(outLines)-1]) != "" {
+			outLines = append(outLines, "")
 		}
-		out = append(out, header, newLine)
+		outLines = append(outLines, header, newLine)
 	} else {
 		replaced := false
-		for i := secStart + 1; i < secEnd; i++ {
-			if k, ok := extractTomlLineKey(lines[i]); ok && k == key {
+		for i := sectionStart + 1; i < sectionEnd; i++ {
+			if lineKey, ok := extractTomlLineKey(lines[i]); ok && lineKey == key {
 				lines[i] = newLine
 				replaced = true
 				break
 			}
 		}
 		if replaced {
-			out = lines
+			outLines = lines
 		} else {
-			insertAt := secEnd
-			for insertAt > secStart+1 && strings.TrimSpace(lines[insertAt-1]) == "" {
+			insertAt := sectionEnd
+			for insertAt > sectionStart+1 && strings.TrimSpace(lines[insertAt-1]) == "" {
 				insertAt--
 			}
-			out = make([]string, 0, len(lines)+1)
-			out = append(out, lines[:insertAt]...)
-			out = append(out, newLine)
-			out = append(out, lines[insertAt:]...)
+			outLines = make([]string, 0, len(lines)+1)
+			outLines = append(outLines, lines[:insertAt]...)
+			outLines = append(outLines, newLine)
+			outLines = append(outLines, lines[insertAt:]...)
 		}
 	}
 
-	result := strings.Join(out, "\n") + "\n"
+	result := strings.Join(outLines, "\n") + "\n"
 	return writeFileAtomic(path, []byte(result))
 }
 
@@ -282,11 +282,11 @@ func extractTomlLineKey(line string) (string, bool) {
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, "[") {
 		return "", false
 	}
-	eq := strings.IndexByte(trimmed, '=')
-	if eq <= 0 {
+	equalsIdx := strings.IndexByte(trimmed, '=')
+	if equalsIdx <= 0 {
 		return "", false
 	}
-	rawKey := strings.TrimSpace(trimmed[:eq])
+	rawKey := strings.TrimSpace(trimmed[:equalsIdx])
 	if strings.HasPrefix(rawKey, "\"") && strings.HasSuffix(rawKey, "\"") {
 		if unquoted, err := strconv.Unquote(rawKey); err == nil {
 			return unquoted, true
@@ -298,55 +298,55 @@ func extractTomlLineKey(line string) (string, bool) {
 	return rawKey, true
 }
 
-func formatTomlKey(k string) string {
-	if k == "" {
+func formatTomlKey(key string) string {
+	if key == "" {
 		return `""`
 	}
-	for i := 0; i < len(k); i++ {
-		c := k[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
-		if !ok {
-			return strconv.Quote(k)
+	for i := 0; i < len(key); i++ {
+		char := key[i]
+		isBareChar := (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') || (char >= '0' && char <= '9') || char == '-' || char == '_'
+		if !isBareChar {
+			return strconv.Quote(key)
 		}
 	}
-	return k
+	return key
 }
 
-func formatTomlValue(v any) string {
-	switch val := v.(type) {
+func formatTomlValue(raw any) string {
+	switch value := raw.(type) {
 	case string:
-		return strconv.Quote(val)
+		return strconv.Quote(value)
 	case int:
-		return strconv.Itoa(val)
+		return strconv.Itoa(value)
 	case int64:
-		return strconv.FormatInt(val, 10)
+		return strconv.FormatInt(value, 10)
 	case bool:
-		return strconv.FormatBool(val)
+		return strconv.FormatBool(value)
 	case []string:
-		parts := make([]string, len(val))
-		for i, s := range val {
-			parts[i] = strconv.Quote(s)
+		parts := make([]string, len(value))
+		for i, item := range value {
+			parts[i] = strconv.Quote(item)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case []any:
-		parts := make([]string, len(val))
-		for i, item := range val {
+		parts := make([]string, len(value))
+		for i, item := range value {
 			parts[i] = formatTomlValue(item)
 		}
 		return "[" + strings.Join(parts, ", ") + "]"
 	case map[string]any:
-		keys := make([]string, 0, len(val))
-		for k := range val {
-			keys = append(keys, k)
+		keys := make([]string, 0, len(value))
+		for key := range value {
+			keys = append(keys, key)
 		}
 		sort.Strings(keys)
 		parts := make([]string, len(keys))
-		for i, k := range keys {
-			parts[i] = fmt.Sprintf("%s = %s", formatTomlKey(k), formatTomlValue(val[k]))
+		for i, key := range keys {
+			parts[i] = fmt.Sprintf("%s = %s", formatTomlKey(key), formatTomlValue(value[key]))
 		}
 		return "{ " + strings.Join(parts, ", ") + " }"
 	default:
-		return strconv.Quote(fmt.Sprint(val))
+		return strconv.Quote(fmt.Sprint(value))
 	}
 }
 
@@ -364,60 +364,60 @@ func loadLockfile(projectDir string) (*Lockfile, bool, error) {
 		// Treat legacy JSON lockfile as stale so ja regenerates TOML ja.lock smoothly.
 		return nil, false, nil
 	}
-	var l Lockfile
-	if err := toml.Unmarshal(raw, &l); err != nil {
+	var lockfile Lockfile
+	if err := toml.Unmarshal(raw, &lockfile); err != nil {
 		return nil, true, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if l.Version != lockVersion {
+	if lockfile.Version != lockVersion {
 		return nil, false, nil
 	}
-	return &l, true, nil
+	return &lockfile, true, nil
 }
 
-func saveLockfile(projectDir string, l *Lockfile) error {
-	l.Version = lockVersion
-	sort.Slice(l.Git, func(i, j int) bool { return l.Git[i].Name < l.Git[j].Name })
-	sort.Slice(l.TestGit, func(i, j int) bool { return l.TestGit[i].URL < l.TestGit[j].URL })
-	sort.Slice(l.Maven, func(i, j int) bool { return l.Maven[i].Coord < l.Maven[j].Coord })
-	sort.Slice(l.Processors, func(i, j int) bool { return l.Processors[i].Coord < l.Processors[j].Coord })
+func saveLockfile(projectDir string, lockfile *Lockfile) error {
+	lockfile.Version = lockVersion
+	sort.Slice(lockfile.Git, func(i, j int) bool { return lockfile.Git[i].Name < lockfile.Git[j].Name })
+	sort.Slice(lockfile.TestGit, func(i, j int) bool { return lockfile.TestGit[i].URL < lockfile.TestGit[j].URL })
+	sort.Slice(lockfile.Maven, func(i, j int) bool { return lockfile.Maven[i].Coord < lockfile.Maven[j].Coord })
+	sort.Slice(lockfile.Processors, func(i, j int) bool { return lockfile.Processors[i].Coord < lockfile.Processors[j].Coord })
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "version = %d\n", l.Version)
-	fmt.Fprintf(&b, "manifest_hash = %s\n", strconv.Quote(l.ManifestHash))
+	var builder strings.Builder
+	fmt.Fprintf(&builder, "version = %d\n", lockfile.Version)
+	fmt.Fprintf(&builder, "manifest_hash = %s\n", strconv.Quote(lockfile.ManifestHash))
 
 	writeGit := func(section string, items []LockedGit) {
-		for _, g := range items {
-			fmt.Fprintf(&b, "\n[[%s]]\n", section)
-			fmt.Fprintf(&b, "name = %s\n", strconv.Quote(g.Name))
-			fmt.Fprintf(&b, "url = %s\n", strconv.Quote(g.URL))
-			fmt.Fprintf(&b, "ref = %s\n", strconv.Quote(g.Ref))
-			fmt.Fprintf(&b, "commit = %s\n", strconv.Quote(g.Commit))
-			fmt.Fprintf(&b, "sha256 = %s\n", strconv.Quote(g.SHA256))
-			if g.UsesReflection {
-				b.WriteString("uses_reflection = true\n")
+		for _, gitDep := range items {
+			fmt.Fprintf(&builder, "\n[[%s]]\n", section)
+			fmt.Fprintf(&builder, "name = %s\n", strconv.Quote(gitDep.Name))
+			fmt.Fprintf(&builder, "url = %s\n", strconv.Quote(gitDep.URL))
+			fmt.Fprintf(&builder, "ref = %s\n", strconv.Quote(gitDep.Ref))
+			fmt.Fprintf(&builder, "commit = %s\n", strconv.Quote(gitDep.Commit))
+			fmt.Fprintf(&builder, "sha256 = %s\n", strconv.Quote(gitDep.SHA256))
+			if gitDep.UsesReflection {
+				builder.WriteString("uses_reflection = true\n")
 			}
 		}
 	}
 
-	writeGit("git", l.Git)
-	writeGit("test_git", l.TestGit)
+	writeGit("git", lockfile.Git)
+	writeGit("test_git", lockfile.TestGit)
 
 	writeJars := func(section string, jars []LockedJar) {
-		for _, m := range jars {
-			fmt.Fprintf(&b, "\n[[%s]]\n", section)
-			fmt.Fprintf(&b, "coord = %s\n", strconv.Quote(m.Coord))
-			fmt.Fprintf(&b, "url = %s\n", strconv.Quote(m.URL))
-			fmt.Fprintf(&b, "sha256 = %s\n", strconv.Quote(m.SHA256))
-			if m.UsesReflection {
-				b.WriteString("uses_reflection = true\n")
+		for _, jar := range jars {
+			fmt.Fprintf(&builder, "\n[[%s]]\n", section)
+			fmt.Fprintf(&builder, "coord = %s\n", strconv.Quote(jar.Coord))
+			fmt.Fprintf(&builder, "url = %s\n", strconv.Quote(jar.URL))
+			fmt.Fprintf(&builder, "sha256 = %s\n", strconv.Quote(jar.SHA256))
+			if jar.UsesReflection {
+				builder.WriteString("uses_reflection = true\n")
 			}
 		}
 	}
 
-	writeJars("maven", l.Maven)
-	writeJars("processors", l.Processors)
+	writeJars("maven", lockfile.Maven)
+	writeJars("processors", lockfile.Processors)
 
-	return writeFileAtomic(filepath.Join(projectDir, lockFileName), []byte(b.String()))
+	return writeFileAtomic(filepath.Join(projectDir, lockFileName), []byte(builder.String()))
 }
 
 func writeFileAtomic(path string, data []byte) error {
@@ -425,28 +425,28 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".ja-tmp-*")
+	tmpFile, err := os.CreateTemp(dir, ".ja-tmp-*")
 	if err != nil {
 		return err
 	}
-	tmpPath := tmp.Name()
-	ok := false
+	tmpPath := tmpFile.Name()
+	committed := false
 	defer func() {
-		if !ok {
-			_ = tmp.Close()
+		if !committed {
+			_ = tmpFile.Close()
 			_ = os.Remove(tmpPath)
 		}
 	}()
-	if _, err := tmp.Write(data); err != nil {
+	if _, err := tmpFile.Write(data); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
+	if err := tmpFile.Close(); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
-	ok = true
+	committed = true
 	return nil
 }
 
@@ -460,8 +460,8 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 	var entries []string
 	visited := make(map[string]bool)
 
-	var walk func(dir string, m *Manifest) error
-	walk = func(dir string, m *Manifest) error {
+	var walk func(dir string, manifest *Manifest) error
+	walk = func(dir string, manifest *Manifest) error {
 		absDir, err := filepath.Abs(dir)
 		if err != nil {
 			return err
@@ -471,23 +471,23 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 		}
 		visited[absDir] = true
 
-		depNames := make([]string, 0, len(m.Dependencies))
-		for k := range m.Dependencies {
-			depNames = append(depNames, k)
+		depNames := make([]string, 0, len(manifest.Dependencies))
+		for depName := range manifest.Dependencies {
+			depNames = append(depNames, depName)
 		}
 		sort.Strings(depNames)
 
 		for _, name := range depNames {
-			spec := strings.TrimSpace(m.Dependencies[name])
+			spec := strings.TrimSpace(manifest.Dependencies[name])
 			if isLocalDepSpec(absDir, spec) {
 				localPath := resolveLocalPath(absDir, spec)
 				if isExistingDir(localPath) {
-					sub, ok, err := loadManifest(localPath)
+					subManifest, ok, err := loadManifest(localPath)
 					if err != nil {
 						return err
 					}
 					if ok {
-						if err := walk(localPath, sub); err != nil {
+						if err := walk(localPath, subManifest); err != nil {
 							return err
 						}
 					}
@@ -497,24 +497,24 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 			entries = append(entries, "git:"+name+"="+spec)
 		}
 
-		mvnKeys := make([]string, 0, len(m.Maven))
-		for k := range m.Maven {
-			mvnKeys = append(mvnKeys, k)
+		mvnKeys := make([]string, 0, len(manifest.Maven))
+		for coordKey := range manifest.Maven {
+			mvnKeys = append(mvnKeys, coordKey)
 		}
 		sort.Strings(mvnKeys)
-		for _, k := range mvnKeys {
-			entries = append(entries, "maven:"+k+"="+strings.TrimSpace(m.Maven[k]))
+		for _, coordKey := range mvnKeys {
+			entries = append(entries, "maven:"+coordKey+"="+strings.TrimSpace(manifest.Maven[coordKey]))
 		}
 
-		procKeys := make([]string, 0, len(m.Processors))
-		for k := range m.Processors {
-			procKeys = append(procKeys, k)
+		procKeys := make([]string, 0, len(manifest.Processors))
+		for procKey := range manifest.Processors {
+			procKeys = append(procKeys, procKey)
 		}
 		sort.Strings(procKeys)
-		for _, k := range procKeys {
-			v := strings.TrimSpace(m.Processors[k])
-			if !isLocalDepSpec(absDir, v) {
-				entries = append(entries, "proc:"+k+"="+v)
+		for _, procKey := range procKeys {
+			spec := strings.TrimSpace(manifest.Processors[procKey])
+			if !isLocalDepSpec(absDir, spec) {
+				entries = append(entries, "proc:"+procKey+"="+spec)
 			}
 		}
 		return nil
@@ -529,8 +529,8 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 			return "", err
 		}
 		testNames := make([]string, 0, len(root.Test.Dependencies))
-		for k := range root.Test.Dependencies {
-			testNames = append(testNames, k)
+		for depName := range root.Test.Dependencies {
+			testNames = append(testNames, depName)
 		}
 		sort.Strings(testNames)
 		for _, name := range testNames {
@@ -538,12 +538,12 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 			if isLocalDepSpec(absRoot, spec) {
 				localPath := resolveLocalPath(absRoot, spec)
 				if isExistingDir(localPath) {
-					sub, ok, err := loadManifest(localPath)
+					subManifest, ok, err := loadManifest(localPath)
 					if err != nil {
 						return "", err
 					}
 					if ok {
-						if err := walk(localPath, sub); err != nil {
+						if err := walk(localPath, subManifest); err != nil {
 							return "", err
 						}
 					}
@@ -554,13 +554,13 @@ func computeRemoteManifestHash(projectDir string, root *Manifest) (string, error
 		}
 	}
 	sort.Strings(entries)
-	h := sha256.New()
-	h.Write([]byte("ja-lock-v" + strconv.Itoa(lockVersion) + "\n"))
-	for _, e := range entries {
-		h.Write([]byte(e))
-		h.Write([]byte{'\n'})
+	hasher := sha256.New()
+	hasher.Write([]byte("ja-lock-v" + strconv.Itoa(lockVersion) + "\n"))
+	for _, entry := range entries {
+		hasher.Write([]byte(entry))
+		hasher.Write([]byte{'\n'})
 	}
-	return hex.EncodeToString(h.Sum(nil))[:32], nil
+	return hex.EncodeToString(hasher.Sum(nil))[:32], nil
 }
 
 func hasRemoteDeps(projectDir string, root *Manifest) (bool, error) {
@@ -569,8 +569,8 @@ func hasRemoteDeps(projectDir string, root *Manifest) (bool, error) {
 	}
 	visited := make(map[string]bool)
 	var found bool
-	var walk func(dir string, m *Manifest) error
-	walk = func(dir string, m *Manifest) error {
+	var walk func(dir string, manifest *Manifest) error
+	walk = func(dir string, manifest *Manifest) error {
 		if found {
 			return nil
 		}
@@ -582,17 +582,17 @@ func hasRemoteDeps(projectDir string, root *Manifest) (bool, error) {
 			return nil
 		}
 		visited[absDir] = true
-		if len(m.Maven) > 0 {
+		if len(manifest.Maven) > 0 {
 			found = true
 			return nil
 		}
-		for _, spec := range m.Processors {
+		for _, spec := range manifest.Processors {
 			if !isLocalDepSpec(absDir, strings.TrimSpace(spec)) {
 				found = true
 				return nil
 			}
 		}
-		for _, spec := range m.Dependencies {
+		for _, spec := range manifest.Dependencies {
 			spec = strings.TrimSpace(spec)
 			if !isLocalDepSpec(absDir, spec) {
 				found = true
@@ -600,12 +600,12 @@ func hasRemoteDeps(projectDir string, root *Manifest) (bool, error) {
 			}
 			localPath := resolveLocalPath(absDir, spec)
 			if isExistingDir(localPath) {
-				sub, ok, err := loadManifest(localPath)
+				subManifest, ok, err := loadManifest(localPath)
 				if err != nil {
 					return err
 				}
 				if ok {
-					if err := walk(localPath, sub); err != nil {
+					if err := walk(localPath, subManifest); err != nil {
 						return err
 					}
 				}
@@ -628,12 +628,12 @@ func hasRemoteDeps(projectDir string, root *Manifest) (bool, error) {
 			}
 			localPath := resolveLocalPath(absRoot, spec)
 			if isExistingDir(localPath) {
-				sub, ok, err := loadManifest(localPath)
+				subManifest, ok, err := loadManifest(localPath)
 				if err != nil {
 					return false, err
 				}
 				if ok {
-					if err := walk(localPath, sub); err != nil {
+					if err := walk(localPath, subManifest); err != nil {
 						return false, err
 					}
 					if found {

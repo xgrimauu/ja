@@ -30,67 +30,67 @@ type ResolvedDeps struct {
 	TestEntries      []DepInfo
 }
 
-func (r ResolvedDeps) Classpaths() []string {
-	return uniquePaths(r.Entries)
+func (deps ResolvedDeps) Classpaths() []string {
+	return uniquePaths(deps.Entries)
 }
 
-func (r ResolvedDeps) CacheTokens() []string {
-	return collectTokens(r.Entries)
+func (deps ResolvedDeps) CacheTokens() []string {
+	return collectTokens(deps.Entries)
 }
 
-func (r ResolvedDeps) ProcessorPaths() []string {
-	return uniquePaths(r.ProcessorEntries)
+func (deps ResolvedDeps) ProcessorPaths() []string {
+	return uniquePaths(deps.ProcessorEntries)
 }
 
-func (r ResolvedDeps) ProcessorTokens() []string {
-	return collectTokens(r.ProcessorEntries)
+func (deps ResolvedDeps) ProcessorTokens() []string {
+	return collectTokens(deps.ProcessorEntries)
 }
 
-func (r ResolvedDeps) TestClasspaths() []string {
-	return uniquePaths(r.TestEntries)
+func (deps ResolvedDeps) TestClasspaths() []string {
+	return uniquePaths(deps.TestEntries)
 }
 
-func (r ResolvedDeps) TestCacheTokens() []string {
-	return collectTokens(r.TestEntries)
+func (deps ResolvedDeps) TestCacheTokens() []string {
+	return collectTokens(deps.TestEntries)
 }
 
-func (r ResolvedDeps) BuildInputs() BuildInputs {
+func (deps ResolvedDeps) BuildInputs() BuildInputs {
 	return BuildInputs{
-		Classpath:       r.Classpaths(),
-		ClasspathTokens: r.CacheTokens(),
-		ProcessorPath:   r.ProcessorPaths(),
-		ProcessorTokens: r.ProcessorTokens(),
+		Classpath:       deps.Classpaths(),
+		ClasspathTokens: deps.CacheTokens(),
+		ProcessorPath:   deps.ProcessorPaths(),
+		ProcessorTokens: deps.ProcessorTokens(),
 	}
 }
 
-func (r ResolvedDeps) AllEntries() []DepInfo {
-	out := make([]DepInfo, 0, len(r.Entries)+len(r.ProcessorEntries)+len(r.TestEntries))
-	out = append(out, r.Entries...)
-	out = append(out, r.ProcessorEntries...)
-	out = append(out, r.TestEntries...)
-	return out
+func (deps ResolvedDeps) AllEntries() []DepInfo {
+	allEntries := make([]DepInfo, 0, len(deps.Entries)+len(deps.ProcessorEntries)+len(deps.TestEntries))
+	allEntries = append(allEntries, deps.Entries...)
+	allEntries = append(allEntries, deps.ProcessorEntries...)
+	allEntries = append(allEntries, deps.TestEntries...)
+	return allEntries
 }
 
 func uniquePaths(entries []DepInfo) []string {
 	seen := make(map[string]bool, len(entries))
-	out := make([]string, 0, len(entries))
-	for _, e := range entries {
-		for _, p := range []string{e.ClasspathEntry, e.ResourcesDir} {
-			if p == "" || seen[p] {
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		for _, path := range []string{entry.ClasspathEntry, entry.ResourcesDir} {
+			if path == "" || seen[path] {
 				continue
 			}
-			seen[p] = true
-			out = append(out, p)
+			seen[path] = true
+			paths = append(paths, path)
 		}
 	}
-	return out
+	return paths
 }
 
 func collectTokens(entries []DepInfo) []string {
 	tokens := make([]string, 0, len(entries))
-	for _, e := range entries {
-		if e.CacheToken != "" {
-			tokens = append(tokens, e.CacheToken)
+	for _, entry := range entries {
+		if entry.CacheToken != "" {
+			tokens = append(tokens, entry.CacheToken)
 		}
 	}
 	return tokens
@@ -110,12 +110,12 @@ type gitDepSpec struct {
 
 func parseGitSpec(spec string) (gitDepSpec, error) {
 	spec = strings.TrimSpace(spec)
-	at := strings.LastIndexByte(spec, '@')
-	if at <= 0 || at == len(spec)-1 {
+	atIndex := strings.LastIndexByte(spec, '@')
+	if atIndex <= 0 || atIndex == len(spec)-1 {
 		return gitDepSpec{}, fmt.Errorf("invalid git dependency %q (expected <repo>@<tag-or-commit>)", spec)
 	}
-	rawURL := spec[:at]
-	ref := spec[at+1:]
+	rawURL := spec[:atIndex]
+	ref := spec[atIndex+1:]
 	if !strings.Contains(rawURL, "://") && !strings.HasPrefix(rawURL, "git@") {
 		rawURL = "https://" + rawURL
 		if !strings.HasSuffix(rawURL, ".git") {
@@ -126,10 +126,10 @@ func parseGitSpec(spec string) (gitDepSpec, error) {
 }
 
 func normalizeGitRepoKey(rawURL string) string {
-	u := strings.TrimSpace(rawURL)
-	u = strings.TrimSuffix(u, ".git")
-	u = strings.TrimSuffix(u, "/")
-	return u
+	normalized := strings.TrimSpace(rawURL)
+	normalized = strings.TrimSuffix(normalized, ".git")
+	normalized = strings.TrimSuffix(normalized, "/")
+	return normalized
 }
 
 func gitCachedSourceDir(cacheDir, commit string) string {
@@ -138,23 +138,23 @@ func gitCachedSourceDir(cacheDir, commit string) string {
 
 func fetchGitSource(cacheDir, url, ref, expectedCommit, expectedSHA string) (commit, shaHex, dir string, err error) {
 	if expectedCommit != "" {
-		existing := gitCachedSourceDir(cacheDir, expectedCommit)
-		if isExistingDir(existing) {
+		existingDir := gitCachedSourceDir(cacheDir, expectedCommit)
+		if isExistingDir(existingDir) {
 			if expectedSHA != "" {
-				got, hashErr := hashSourceTree(existing)
+				actualSHA, hashErr := hashSourceTree(existingDir)
 				if hashErr != nil {
 					return "", "", "", hashErr
 				}
-				if got != expectedSHA {
-					return "", "", "", fmt.Errorf("cached git source %s (%s) sha256 mismatch: expected %s, got %s", url, expectedCommit, expectedSHA, got)
+				if actualSHA != expectedSHA {
+					return "", "", "", fmt.Errorf("cached git source %s (%s) sha256 mismatch: expected %s, got %s", url, expectedCommit, expectedSHA, actualSHA)
 				}
-				return expectedCommit, got, existing, nil
+				return expectedCommit, actualSHA, existingDir, nil
 			}
-			got, hashErr := hashSourceTree(existing)
+			actualSHA, hashErr := hashSourceTree(existingDir)
 			if hashErr != nil {
 				return "", "", "", hashErr
 			}
-			return expectedCommit, got, existing, nil
+			return expectedCommit, actualSHA, existingDir, nil
 		}
 	}
 
@@ -173,28 +173,28 @@ func fetchGitSource(cacheDir, url, ref, expectedCommit, expectedSHA string) (com
 		fetchTarget = expectedCommit
 	}
 
-	if out, err := runGit(tmpDir, "init", "-q"); err != nil {
-		return "", "", "", fmt.Errorf("git init: %w: %s", err, out)
+	if output, err := runGit(tmpDir, "init", "-q"); err != nil {
+		return "", "", "", fmt.Errorf("git init: %w: %s", err, output)
 	}
 	if _, err := runGit(tmpDir, "fetch", "-q", "--depth", "1", url, fetchTarget); err != nil {
 		// Fall back to full fetch when fetching an untagged commit SHA.
-		if out, err2 := runGit(tmpDir, "fetch", "-q", url); err2 != nil {
-			return "", "", "", fmt.Errorf("git fetch %s %s: %w: %s", url, fetchTarget, err2, out)
+		if output, fetchErr := runGit(tmpDir, "fetch", "-q", url); fetchErr != nil {
+			return "", "", "", fmt.Errorf("git fetch %s %s: %w: %s", url, fetchTarget, fetchErr, output)
 		}
-		if out, err2 := runGit(tmpDir, "checkout", "-q", "--detach", fetchTarget); err2 != nil {
-			return "", "", "", fmt.Errorf("git checkout %s %s: %w: %s", url, fetchTarget, err2, out)
+		if output, checkoutErr := runGit(tmpDir, "checkout", "-q", "--detach", fetchTarget); checkoutErr != nil {
+			return "", "", "", fmt.Errorf("git checkout %s %s: %w: %s", url, fetchTarget, checkoutErr, output)
 		}
 	} else {
-		if out, err := runGit(tmpDir, "checkout", "-q", "--detach", "FETCH_HEAD"); err != nil {
-			return "", "", "", fmt.Errorf("git checkout FETCH_HEAD for %s: %w: %s", url, err, out)
+		if output, err := runGit(tmpDir, "checkout", "-q", "--detach", "FETCH_HEAD"); err != nil {
+			return "", "", "", fmt.Errorf("git checkout FETCH_HEAD for %s: %w: %s", url, err, output)
 		}
 	}
 
-	headOut, err := runGit(tmpDir, "rev-parse", "HEAD")
+	headOutput, err := runGit(tmpDir, "rev-parse", "HEAD")
 	if err != nil {
-		return "", "", "", fmt.Errorf("git rev-parse HEAD: %w: %s", err, headOut)
+		return "", "", "", fmt.Errorf("git rev-parse HEAD: %w: %s", err, headOutput)
 	}
-	commit = strings.TrimSpace(headOut)
+	commit = strings.TrimSpace(headOutput)
 	if expectedCommit != "" && commit != expectedCommit {
 		return "", "", "", fmt.Errorf("git commit mismatch for %s: expected %s, got %s", url, expectedCommit, commit)
 	}
@@ -228,64 +228,64 @@ func runGit(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
-	out, err := cmd.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
+	output, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(output)), err
 }
 
 func hashSourceTree(dir string) (string, error) {
-	var rels []string
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+	var relPaths []string
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if d.IsDir() {
-			if path != dir && strings.HasPrefix(d.Name(), ".") {
+		if entry.IsDir() {
+			if path != dir && strings.HasPrefix(entry.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		name := d.Name()
+		name := entry.Name()
 		if !strings.HasSuffix(name, ".java") && name != manifestFileName {
 			return nil
 		}
-		rel, err := filepath.Rel(dir, path)
+		relPath, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
-		rels = append(rels, rel)
+		relPaths = append(relPaths, relPath)
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
-	sort.Strings(rels)
+	sort.Strings(relPaths)
 
-	h := sha256.New()
-	for _, rel := range rels {
-		raw, err := os.ReadFile(filepath.Join(dir, rel))
+	hasher := sha256.New()
+	for _, relPath := range relPaths {
+		content, err := os.ReadFile(filepath.Join(dir, relPath))
 		if err != nil {
 			return "", err
 		}
-		slash := filepath.ToSlash(rel)
-		h.Write([]byte(strconv.Itoa(len(slash))))
-		h.Write([]byte{':'})
-		h.Write([]byte(slash))
-		h.Write([]byte{0})
-		h.Write([]byte(strconv.Itoa(len(raw))))
-		h.Write([]byte{':'})
-		h.Write(raw)
-		h.Write([]byte{0})
+		slashPath := filepath.ToSlash(relPath)
+		hasher.Write([]byte(strconv.Itoa(len(slashPath))))
+		hasher.Write([]byte{':'})
+		hasher.Write([]byte(slashPath))
+		hasher.Write([]byte{0})
+		hasher.Write([]byte(strconv.Itoa(len(content))))
+		hasher.Write([]byte{':'})
+		hasher.Write(content)
+		hasher.Write([]byte{0})
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func hashFileSHA256(path string) (string, error) {
-	raw, err := os.ReadFile(path)
+	content, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	checksum := sha256.Sum256(content)
+	return hex.EncodeToString(checksum[:]), nil
 }
 
 func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Manifest, opts CompileOptions, forceSync bool) (ResolvedDeps, error) {
@@ -303,7 +303,7 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 		return ResolvedDeps{}, err
 	}
 
-	var lock *Lockfile
+	var lockfile *Lockfile
 	if hasRemote {
 		manifestHash, err := computeRemoteManifestHash(absProjectDir, rootManifest)
 		if err != nil {
@@ -316,30 +316,30 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 				return ResolvedDeps{}, err
 			}
 			if ok && existing.ManifestHash == manifestHash {
-				lock = existing
+				lockfile = existing
 			}
 		}
 
-		if lock == nil {
-			lock, err = resolveAndWriteLockfile(cacheDir, absProjectDir, rootManifest, manifestHash)
+		if lockfile == nil {
+			lockfile, err = resolveAndWriteLockfile(cacheDir, absProjectDir, rootManifest, manifestHash)
 			if err != nil {
 				return ResolvedDeps{}, err
 			}
 		} else {
 			// Ensure locked artifacts exist in local cache (verifying SHA-256 if re-fetched).
-			if _, err := ensureLockedMavenJars(cacheDir, lock.Maven); err != nil {
+			if _, err := ensureLockedMavenJars(cacheDir, lockfile.Maven); err != nil {
 				return ResolvedDeps{}, err
 			}
-			if _, err := ensureLockedMavenJars(cacheDir, lock.Processors); err != nil {
+			if _, err := ensureLockedMavenJars(cacheDir, lockfile.Processors); err != nil {
 				return ResolvedDeps{}, err
 			}
-			for _, g := range lock.Git {
-				if _, _, _, err := fetchGitSource(cacheDir, g.URL, g.Ref, g.Commit, g.SHA256); err != nil {
+			for _, gitDep := range lockfile.Git {
+				if _, _, _, err := fetchGitSource(cacheDir, gitDep.URL, gitDep.Ref, gitDep.Commit, gitDep.SHA256); err != nil {
 					return ResolvedDeps{}, err
 				}
 			}
-			for _, g := range lock.TestGit {
-				if _, _, _, err := fetchGitSource(cacheDir, g.URL, g.Ref, g.Commit, g.SHA256); err != nil {
+			for _, gitDep := range lockfile.TestGit {
+				if _, _, _, err := fetchGitSource(cacheDir, gitDep.URL, gitDep.Ref, gitDep.Commit, gitDep.SHA256); err != nil {
 					return ResolvedDeps{}, err
 				}
 			}
@@ -349,72 +349,72 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 	// Build lookup maps for locked remote deps.
 	lockedGitByRepo := make(map[string]LockedGit)
 	var mavenEntries []DepInfo
-	var mavenCP []string
+	var mavenClasspath []string
 	var mavenTokens []string
 	var processorEntries []DepInfo
 
-	if lock != nil {
-		for _, g := range lock.Git {
-			lockedGitByRepo[normalizeGitRepoKey(g.URL)] = g
+	if lockfile != nil {
+		for _, gitDep := range lockfile.Git {
+			lockedGitByRepo[normalizeGitRepoKey(gitDep.URL)] = gitDep
 		}
-		for _, g := range lock.TestGit {
-			if _, exists := lockedGitByRepo[normalizeGitRepoKey(g.URL)]; !exists {
-				lockedGitByRepo[normalizeGitRepoKey(g.URL)] = g
+		for _, gitDep := range lockfile.TestGit {
+			if _, exists := lockedGitByRepo[normalizeGitRepoKey(gitDep.URL)]; !exists {
+				lockedGitByRepo[normalizeGitRepoKey(gitDep.URL)] = gitDep
 			}
 		}
-		for _, m := range lock.Maven {
-			jarPath := mavenCachedJarPath(cacheDir, m.SHA256)
+		for _, mavenJar := range lockfile.Maven {
+			jarPath := mavenCachedJarPath(cacheDir, mavenJar.SHA256)
 			mavenEntries = append(mavenEntries, DepInfo{
-				Name:           m.Coord,
+				Name:           mavenJar.Coord,
 				Kind:           "maven",
-				Spec:           m.Coord,
+				Spec:           mavenJar.Coord,
 				ClasspathEntry: jarPath,
-				CacheToken:     "maven:" + m.SHA256,
-				UsesReflection: m.UsesReflection,
+				CacheToken:     "maven:" + mavenJar.SHA256,
+				UsesReflection: mavenJar.UsesReflection,
 			})
-			mavenCP = append(mavenCP, jarPath)
-			mavenTokens = append(mavenTokens, "maven:"+m.SHA256)
+			mavenClasspath = append(mavenClasspath, jarPath)
+			mavenTokens = append(mavenTokens, "maven:"+mavenJar.SHA256)
 		}
-		for _, p := range lock.Processors {
-			jarPath := mavenCachedJarPath(cacheDir, p.SHA256)
+		for _, procJar := range lockfile.Processors {
+			jarPath := mavenCachedJarPath(cacheDir, procJar.SHA256)
 			processorEntries = append(processorEntries, DepInfo{
-				Name:           p.Coord,
+				Name:           procJar.Coord,
 				Kind:           "processor",
-				Spec:           p.Coord,
+				Spec:           procJar.Coord,
 				ClasspathEntry: jarPath,
-				CacheToken:     "proc:" + p.SHA256,
-				UsesReflection: p.UsesReflection,
+				CacheToken:     "proc:" + procJar.SHA256,
+				UsesReflection: procJar.UsesReflection,
 			})
 		}
 	}
 
 	// Collect any local .jar annotation processors declared on the root manifest.
 	procNames := make([]string, 0, len(rootManifest.Processors))
-	for k := range rootManifest.Processors {
-		procNames = append(procNames, k)
+	for procName := range rootManifest.Processors {
+		procNames = append(procNames, procName)
 	}
 	sort.Strings(procNames)
-	for _, k := range procNames {
-		spec := strings.TrimSpace(rootManifest.Processors[k])
+	for _, procName := range procNames {
+		spec := strings.TrimSpace(rootManifest.Processors[procName])
 		if !isLocalDepSpec(absProjectDir, spec) {
 			continue
 		}
 		localPath := resolveLocalPath(absProjectDir, spec)
 		if !strings.HasSuffix(localPath, ".jar") {
-			return ResolvedDeps{}, fmt.Errorf("local processor %s (%s) must be a .jar file", k, spec)
+			return ResolvedDeps{}, fmt.Errorf("local processor %s (%s) must be a .jar file", procName, spec)
 		}
-		sha, err := hashFileSHA256(localPath)
+		shaHex, err := hashFileSHA256(localPath)
 		if err != nil {
-			return ResolvedDeps{}, fmt.Errorf("local processor %s (%s): %w", k, spec, err)
+			return ResolvedDeps{}, fmt.Errorf("local processor %s (%s): %w", procName, spec, err)
 		}
-		usesRefl, _ := jarUsesReflection(localPath)
+		usesReflection, _ := jarUsesReflection(localPath)
 		processorEntries = append(processorEntries, DepInfo{
-			Name:           k,
+			Name:           procName,
 			Kind:           "local-proc",
 			Spec:           spec,
 			ClasspathEntry: localPath,
-			CacheToken:     "local-proc:" + sha,
-			UsesReflection: usesRefl,
+			CacheToken:     "local-proc:" + shaHex,
+			UsesReflection: usesReflection,
 		})
 	}
 
@@ -424,24 +424,24 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 	var orderedEntries []DepInfo
 	seenEntry := make(map[string]bool)
 
-	addEntry := func(e DepInfo) {
-		key := e.Kind + ":" + e.ClasspathEntry
+	addEntry := func(entry DepInfo) {
+		key := entry.Kind + ":" + entry.ClasspathEntry
 		if seenEntry[key] {
 			return
 		}
 		seenEntry[key] = true
-		orderedEntries = append(orderedEntries, e)
+		orderedEntries = append(orderedEntries, entry)
 	}
 
 	var testEntries []DepInfo
 	seenTestEntry := make(map[string]bool)
-	addTestEntry := func(e DepInfo) {
-		key := e.Kind + ":" + e.ClasspathEntry
+	addTestEntry := func(entry DepInfo) {
+		key := entry.Kind + ":" + entry.ClasspathEntry
 		if seenTestEntry[key] {
 			return
 		}
 		seenTestEntry[key] = true
-		testEntries = append(testEntries, e)
+		testEntries = append(testEntries, entry)
 	}
 
 	var compileDepDir func(depName, kind, spec, dir string, stack []string, sink func(DepInfo)) (DepInfo, error)
@@ -450,8 +450,8 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 		if err != nil {
 			return DepInfo{}, err
 		}
-		if prev, done := compiledSource[absDir]; done {
-			info := prev
+		if cached, done := compiledSource[absDir]; done {
+			info := cached
 			info.Name = depName
 			info.Kind = kind
 			info.Spec = spec
@@ -469,17 +469,17 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 			return DepInfo{}, err
 		}
 
-		var depCP []string
+		var depClasspath []string
 		var depTokens []string
-		depCP = append(depCP, mavenCP...)
+		depClasspath = append(depClasspath, mavenClasspath...)
 		depTokens = append(depTokens, mavenTokens...)
 
 		if hasSub {
-			subCP, subTokens, err := resolveSourceDepMap(absDir, subManifest.Dependencies, "", lockedGitByRepo, cacheDir, append(stack, absDir), compileDepDir, sink)
+			subClasspath, subTokens, err := resolveSourceDepMap(absDir, subManifest.Dependencies, "", lockedGitByRepo, cacheDir, append(stack, absDir), compileDepDir, sink)
 			if err != nil {
 				return DepInfo{}, err
 			}
-			depCP = append(depCP, subCP...)
+			depClasspath = append(depClasspath, subClasspath...)
 			depTokens = append(depTokens, subTokens...)
 		}
 
@@ -487,22 +487,22 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 		if hasSub && subManifest.Java > 0 && subOpts.Release == "" {
 			subOpts.Release = strconv.Itoa(subManifest.Java)
 		}
-		res, err := compileTargetWithInputs(jdk, cacheDir, absDir, subOpts, BuildInputs{
-			Classpath:       depCP,
+		compileResult, err := compileTargetWithInputs(jdk, cacheDir, absDir, subOpts, BuildInputs{
+			Classpath:       depClasspath,
 			ClasspathTokens: depTokens,
 		})
 		if err != nil {
 			return DepInfo{}, fmt.Errorf("compile dependency %s (%s): %w", depName, spec, err)
 		}
-		usesRefl, _ := classesDirUsesReflection(res.ClassesDir)
+		usesReflection, _ := classesDirUsesReflection(compileResult.ClassesDir)
 		info := DepInfo{
 			Name:           depName,
 			Kind:           kind,
 			Spec:           spec,
-			ClasspathEntry: res.ClassesDir,
+			ClasspathEntry: compileResult.ClassesDir,
 			ResourcesDir:   projectResourcesDir(absDir, "main"),
-			CacheToken:     "dir:" + res.BuildKey,
-			UsesReflection: usesRefl,
+			CacheToken:     "dir:" + compileResult.BuildKey,
+			UsesReflection: usesReflection,
 		}
 		compiledSource[absDir] = info
 		sink(info)
@@ -522,31 +522,31 @@ func resolveProjectDeps(jdk JDK, cacheDir, projectDir string, rootManifest *Mani
 	delete(visiting, absProjectDir)
 
 	// Persist reflection flag back onto newly resolved git lock entries if changed.
-	if lock != nil && (len(lock.Git) > 0 || len(lock.TestGit) > 0) {
+	if lockfile != nil && (len(lockfile.Git) > 0 || len(lockfile.TestGit) > 0) {
 		updated := false
-		for i, g := range lock.Git {
-			if info, ok := compiledSource[gitCachedSourceDir(cacheDir, g.Commit)]; ok && g.UsesReflection != info.UsesReflection {
-				lock.Git[i].UsesReflection = info.UsesReflection
+		for i, gitDep := range lockfile.Git {
+			if info, ok := compiledSource[gitCachedSourceDir(cacheDir, gitDep.Commit)]; ok && gitDep.UsesReflection != info.UsesReflection {
+				lockfile.Git[i].UsesReflection = info.UsesReflection
 				updated = true
 			}
 		}
-		for i, g := range lock.TestGit {
-			if info, ok := compiledSource[gitCachedSourceDir(cacheDir, g.Commit)]; ok && g.UsesReflection != info.UsesReflection {
-				lock.TestGit[i].UsesReflection = info.UsesReflection
+		for i, gitDep := range lockfile.TestGit {
+			if info, ok := compiledSource[gitCachedSourceDir(cacheDir, gitDep.Commit)]; ok && gitDep.UsesReflection != info.UsesReflection {
+				lockfile.TestGit[i].UsesReflection = info.UsesReflection
 				updated = true
 			}
 		}
 		if updated {
-			_ = saveLockfile(absProjectDir, lock)
+			_ = saveLockfile(absProjectDir, lockfile)
 		}
 	}
 
-	for _, m := range mavenEntries {
-		addEntry(m)
+	for _, entry := range mavenEntries {
+		addEntry(entry)
 	}
 
 	return ResolvedDeps{
-		Lockfile:         lock,
+		Lockfile:         lockfile,
 		Entries:          orderedEntries,
 		ProcessorEntries: processorEntries,
 		TestEntries:      testEntries,
@@ -562,7 +562,7 @@ func resolveSourceDepMap(
 	stack []string,
 	compileDepDir func(depName, kind, spec, dir string, stack []string, sink func(DepInfo)) (DepInfo, error),
 	addEntry func(DepInfo),
-) (cp []string, tokens []string, err error) {
+) (classpath []string, tokens []string, err error) {
 	names := make([]string, 0, len(depsMap))
 	for name := range depsMap {
 		names = append(names, name)
@@ -582,36 +582,36 @@ func resolveSourceDepMap(
 		spec := strings.TrimSpace(depsMap[name])
 		if isLocalDepSpec(baseDir, spec) {
 			localPath := resolveLocalPath(baseDir, spec)
-			st, statErr := os.Stat(localPath)
+			statInfo, statErr := os.Stat(localPath)
 			if statErr != nil {
 				return nil, nil, fmt.Errorf("dependency %s (%s): %w", name, spec, statErr)
 			}
-			if st.IsDir() {
+			if statInfo.IsDir() {
 				info, err := compileDepDir(name, dirKind, spec, localPath, stack, addEntry)
 				if err != nil {
 					return nil, nil, err
 				}
-				cp = append(cp, info.ClasspathEntry)
+				classpath = append(classpath, info.ClasspathEntry)
 				if info.ResourcesDir != "" {
-					cp = append(cp, info.ResourcesDir)
+					classpath = append(classpath, info.ResourcesDir)
 				}
 				tokens = append(tokens, info.CacheToken)
 			} else if strings.HasSuffix(localPath, ".jar") {
-				sha, err := hashFileSHA256(localPath)
+				shaHex, err := hashFileSHA256(localPath)
 				if err != nil {
 					return nil, nil, err
 				}
-				usesRefl, _ := jarUsesReflection(localPath)
+				usesReflection, _ := jarUsesReflection(localPath)
 				info := DepInfo{
 					Name:           name,
 					Kind:           jarKind,
 					Spec:           spec,
 					ClasspathEntry: localPath,
-					CacheToken:     "jar:" + sha,
-					UsesReflection: usesRefl,
+					CacheToken:     "jar:" + shaHex,
+					UsesReflection: usesReflection,
 				}
 				addEntry(info)
-				cp = append(cp, info.ClasspathEntry)
+				classpath = append(classpath, info.ClasspathEntry)
 				tokens = append(tokens, info.CacheToken)
 			} else {
 				return nil, nil, fmt.Errorf("local dependency %s (%s) must be a directory or .jar file", name, spec)
@@ -619,26 +619,26 @@ func resolveSourceDepMap(
 			continue
 		}
 
-		gs, err := parseGitSpec(spec)
+		gitSpec, err := parseGitSpec(spec)
 		if err != nil {
 			return nil, nil, fmt.Errorf("dependency %s: %w", name, err)
 		}
-		locked, ok := lockedGitByRepo[normalizeGitRepoKey(gs.URL)]
+		locked, ok := lockedGitByRepo[normalizeGitRepoKey(gitSpec.URL)]
 		if !ok {
 			return nil, nil, fmt.Errorf("git dependency %s (%s) missing from ja.lock; run `ja sync`", name, spec)
 		}
 		gitDir := gitCachedSourceDir(cacheDir, locked.Commit)
-		info, err := compileDepDir(name, gitKind, gs.URL+"@"+locked.Ref, gitDir, stack, addEntry)
+		info, err := compileDepDir(name, gitKind, gitSpec.URL+"@"+locked.Ref, gitDir, stack, addEntry)
 		if err != nil {
 			return nil, nil, err
 		}
-		cp = append(cp, info.ClasspathEntry)
+		classpath = append(classpath, info.ClasspathEntry)
 		if info.ResourcesDir != "" {
-			cp = append(cp, info.ResourcesDir)
+			classpath = append(classpath, info.ResourcesDir)
 		}
 		tokens = append(tokens, info.CacheToken)
 	}
-	return cp, tokens, nil
+	return classpath, tokens, nil
 }
 
 func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manifest, manifestHash string) (*Lockfile, error) {
@@ -655,8 +655,8 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	procRoots := make(map[string]mavenCoord)
 	visitedDirs := make(map[string]bool)
 
-	var collect func(dir string, m *Manifest) error
-	collect = func(dir string, m *Manifest) error {
+	var collect func(dir string, manifest *Manifest) error
+	collect = func(dir string, manifest *Manifest) error {
 		absDir, err := filepath.Abs(dir)
 		if err != nil {
 			return err
@@ -666,50 +666,50 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 		}
 		visitedDirs[absDir] = true
 
-		for ga, ver := range m.Maven {
-			coord, err := parseMavenCoord(ga + ":" + strings.TrimSpace(ver))
+		for groupArtifact, version := range manifest.Maven {
+			coord, err := parseMavenCoord(groupArtifact + ":" + strings.TrimSpace(version))
 			if err != nil {
 				return err
 			}
-			if prev, ok := mavenRoots[coord.GA()]; !ok || compareVersions(coord.Version, prev.Version) > 0 {
+			if existing, ok := mavenRoots[coord.GA()]; !ok || compareVersions(coord.Version, existing.Version) > 0 {
 				mavenRoots[coord.GA()] = coord
 			}
 		}
 
-		for ga, ver := range m.Processors {
-			spec := strings.TrimSpace(ver)
+		for groupArtifact, version := range manifest.Processors {
+			spec := strings.TrimSpace(version)
 			if isLocalDepSpec(absDir, spec) {
 				continue
 			}
-			coord, err := parseMavenCoord(ga + ":" + spec)
+			coord, err := parseMavenCoord(groupArtifact + ":" + spec)
 			if err != nil {
 				return err
 			}
 			if err := checkProcessorSupported(coord); err != nil {
 				return err
 			}
-			if prev, ok := procRoots[coord.GA()]; !ok || compareVersions(coord.Version, prev.Version) > 0 {
+			if existing, ok := procRoots[coord.GA()]; !ok || compareVersions(coord.Version, existing.Version) > 0 {
 				procRoots[coord.GA()] = coord
 			}
 		}
 
-		names := make([]string, 0, len(m.Dependencies))
-		for n := range m.Dependencies {
-			names = append(names, n)
+		names := make([]string, 0, len(manifest.Dependencies))
+		for name := range manifest.Dependencies {
+			names = append(names, name)
 		}
 		sort.Strings(names)
 
 		for _, name := range names {
-			spec := strings.TrimSpace(m.Dependencies[name])
+			spec := strings.TrimSpace(manifest.Dependencies[name])
 			if isLocalDepSpec(absDir, spec) {
 				localPath := resolveLocalPath(absDir, spec)
 				if isExistingDir(localPath) {
-					sub, ok, err := loadManifest(localPath)
+					subManifest, ok, err := loadManifest(localPath)
 					if err != nil {
 						return err
 					}
 					if ok {
-						if err := collect(localPath, sub); err != nil {
+						if err := collect(localPath, subManifest); err != nil {
 							return err
 						}
 					}
@@ -717,13 +717,13 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 				continue
 			}
 
-			gs, err := parseGitSpec(spec)
+			gitSpec, err := parseGitSpec(spec)
 			if err != nil {
 				return fmt.Errorf("dependency %s: %w", name, err)
 			}
-			repoKey := normalizeGitRepoKey(gs.URL)
-			if prev, ok := selectedGit[repoKey]; !ok || compareVersions(gs.Ref, prev.Ref) > 0 {
-				selectedGit[repoKey] = gitReq{Name: name, URL: gs.URL, Ref: gs.Ref}
+			repoKey := normalizeGitRepoKey(gitSpec.URL)
+			if existing, ok := selectedGit[repoKey]; !ok || compareVersions(gitSpec.Ref, existing.Ref) > 0 {
+				selectedGit[repoKey] = gitReq{Name: name, URL: gitSpec.URL, Ref: gitSpec.Ref}
 			}
 		}
 		return nil
@@ -737,8 +737,8 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	fetchedTestGit := make(map[string]LockedGit)
 	if len(rootManifest.Test.Dependencies) > 0 {
 		testNames := make([]string, 0, len(rootManifest.Test.Dependencies))
-		for n := range rootManifest.Test.Dependencies {
-			testNames = append(testNames, n)
+		for name := range rootManifest.Test.Dependencies {
+			testNames = append(testNames, name)
 		}
 		sort.Strings(testNames)
 		for _, name := range testNames {
@@ -746,25 +746,25 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 			if isLocalDepSpec(absProjectDir, spec) {
 				localPath := resolveLocalPath(absProjectDir, spec)
 				if isExistingDir(localPath) {
-					sub, ok, err := loadManifest(localPath)
+					subManifest, ok, err := loadManifest(localPath)
 					if err != nil {
 						return nil, err
 					}
 					if ok {
-						if err := collect(localPath, sub); err != nil {
+						if err := collect(localPath, subManifest); err != nil {
 							return nil, err
 						}
 					}
 				}
 				continue
 			}
-			gs, err := parseGitSpec(spec)
+			gitSpec, err := parseGitSpec(spec)
 			if err != nil {
 				return nil, fmt.Errorf("test dependency %s: %w", name, err)
 			}
-			repoKey := normalizeGitRepoKey(gs.URL)
-			if prev, ok := selectedTestGit[repoKey]; !ok || compareVersions(gs.Ref, prev.Ref) > 0 {
-				selectedTestGit[repoKey] = gitReq{Name: name, URL: gs.URL, Ref: gs.Ref}
+			repoKey := normalizeGitRepoKey(gitSpec.URL)
+			if existing, ok := selectedTestGit[repoKey]; !ok || compareVersions(gitSpec.Ref, existing.Ref) > 0 {
+				selectedTestGit[repoKey] = gitReq{Name: name, URL: gitSpec.URL, Ref: gitSpec.Ref}
 			}
 		}
 	}
@@ -773,69 +773,69 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	for {
 		progressed := false
 		keys := make([]string, 0, len(selectedGit))
-		for k := range selectedGit {
-			keys = append(keys, k)
+		for repoKey := range selectedGit {
+			keys = append(keys, repoKey)
 		}
 		sort.Strings(keys)
 
 		for _, repoKey := range keys {
-			req := selectedGit[repoKey]
-			if prev, ok := fetchedGit[repoKey]; ok && prev.Ref == req.Ref {
+			requirement := selectedGit[repoKey]
+			if existing, ok := fetchedGit[repoKey]; ok && existing.Ref == requirement.Ref {
 				continue
 			}
-			commit, shaHex, gitDir, err := fetchGitSource(cacheDir, req.URL, req.Ref, "", "")
+			commit, shaHex, gitDir, err := fetchGitSource(cacheDir, requirement.URL, requirement.Ref, "", "")
 			if err != nil {
 				return nil, err
 			}
 			fetchedGit[repoKey] = LockedGit{
-				Name:   req.Name,
-				URL:    req.URL,
-				Ref:    req.Ref,
+				Name:   requirement.Name,
+				URL:    requirement.URL,
+				Ref:    requirement.Ref,
 				Commit: commit,
 				SHA256: shaHex,
 			}
 			progressed = true
 
-			sub, ok, err := loadManifest(gitDir)
+			subManifest, ok, err := loadManifest(gitDir)
 			if err != nil {
 				return nil, err
 			}
 			if ok {
-				if err := collect(gitDir, sub); err != nil {
+				if err := collect(gitDir, subManifest); err != nil {
 					return nil, err
 				}
 			}
 		}
 
 		testKeys := make([]string, 0, len(selectedTestGit))
-		for k := range selectedTestGit {
-			testKeys = append(testKeys, k)
+		for repoKey := range selectedTestGit {
+			testKeys = append(testKeys, repoKey)
 		}
 		sort.Strings(testKeys)
 		for _, repoKey := range testKeys {
-			req := selectedTestGit[repoKey]
-			if prev, ok := fetchedTestGit[repoKey]; ok && prev.Ref == req.Ref {
+			requirement := selectedTestGit[repoKey]
+			if existing, ok := fetchedTestGit[repoKey]; ok && existing.Ref == requirement.Ref {
 				continue
 			}
-			commit, shaHex, gitDir, err := fetchGitSource(cacheDir, req.URL, req.Ref, "", "")
+			commit, shaHex, gitDir, err := fetchGitSource(cacheDir, requirement.URL, requirement.Ref, "", "")
 			if err != nil {
 				return nil, err
 			}
 			fetchedTestGit[repoKey] = LockedGit{
-				Name:   req.Name,
-				URL:    req.URL,
-				Ref:    req.Ref,
+				Name:   requirement.Name,
+				URL:    requirement.URL,
+				Ref:    requirement.Ref,
 				Commit: commit,
 				SHA256: shaHex,
 			}
 			progressed = true
 
-			sub, ok, err := loadManifest(gitDir)
+			subManifest, ok, err := loadManifest(gitDir)
 			if err != nil {
 				return nil, err
 			}
 			if ok {
-				if err := collect(gitDir, sub); err != nil {
+				if err := collect(gitDir, subManifest); err != nil {
 					return nil, err
 				}
 			}
@@ -846,8 +846,8 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	}
 
 	mavenRootList := make([]mavenCoord, 0, len(mavenRoots))
-	for _, c := range mavenRoots {
-		mavenRootList = append(mavenRootList, c)
+	for _, coord := range mavenRoots {
+		mavenRootList = append(mavenRootList, coord)
 	}
 	sort.Slice(mavenRootList, func(i, j int) bool { return mavenRootList[i].String() < mavenRootList[j].String() })
 
@@ -858,8 +858,8 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	}
 
 	procRootList := make([]mavenCoord, 0, len(procRoots))
-	for _, c := range procRoots {
-		procRootList = append(procRootList, c)
+	for _, coord := range procRoots {
+		procRootList = append(procRootList, coord)
 	}
 	sort.Slice(procRootList, func(i, j int) bool { return procRootList[i].String() < procRootList[j].String() })
 
@@ -869,15 +869,15 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 	}
 
 	lockedGit := make([]LockedGit, 0, len(fetchedGit))
-	for _, g := range fetchedGit {
-		lockedGit = append(lockedGit, g)
+	for _, gitDep := range fetchedGit {
+		lockedGit = append(lockedGit, gitDep)
 	}
 	lockedTestGit := make([]LockedGit, 0, len(fetchedTestGit))
-	for _, g := range fetchedTestGit {
-		lockedTestGit = append(lockedTestGit, g)
+	for _, gitDep := range fetchedTestGit {
+		lockedTestGit = append(lockedTestGit, gitDep)
 	}
 
-	lock := &Lockfile{
+	lockfile := &Lockfile{
 		Version:      lockVersion,
 		ManifestHash: manifestHash,
 		Git:          lockedGit,
@@ -885,8 +885,8 @@ func resolveAndWriteLockfile(cacheDir, absProjectDir string, rootManifest *Manif
 		Maven:        lockedMaven,
 		Processors:   lockedProcs,
 	}
-	if err := saveLockfile(absProjectDir, lock); err != nil {
+	if err := saveLockfile(absProjectDir, lockfile); err != nil {
 		return nil, err
 	}
-	return lock, nil
+	return lockfile, nil
 }
